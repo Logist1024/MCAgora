@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd" version="3.0" name="com.mcagora.storage.WriteQueueConcurrencyTest" time="1.789" tests="3" errors="0" skipped="0" failures="0">
+  <properties>
+    <property name="java.specification.version" value="25"/>
+    <property name="sun.jnu.encoding" value="UTF-8"/>
+    <property name="java.class.path" value="/workspace/MCAgora/plugin/target/test-classes:/workspace/MCAgora/plugin/target/classes:/root/.m2/repository/org/spigotmc/spigot-api/26.1.2-R0.1-SNAPSHOT/spigot-api-26.1.2-R0.1-SNAPSHOT.jar:/root/.m2/repository/com/google/guava/guava/33.5.0-jre/guava-33.5.0-jre.jar:/root/.m2/repository/com/google/guava/failureaccess/1.0.3/failureaccess-1.0.3.jar:/root/.m2/repository/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar:/root/.m2/repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar:/root/.m2/repository/com/google/errorprone/error_prone_annotations/2.41.0/error_prone_annotations-2.41.0.jar:/root/.m2/repository/com/google/j2objc/j2objc-annotations/3.1/j2objc-annotations-3.1.jar:/root/.m2/repository/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar:/root/.m2/repository/org/joml/joml/1.10.8/joml-1.10.8.jar:/root/.m2/repository/net/md-5/bungeecord-serializer/1.21-R0.4/bungeecord-serializer-1.21-R0.4.jar:/root/.m2/repository/net/md-5/bungeecord-chat/1.21-R0.4/bungeecord-chat-1.21-R0.4.jar:/root/.m2/repository/net/md-5/bungeecord-dialog/1.21-R0.4/bungeecord-dialog-1.21-R0.4.jar:/root/.m2/repository/org/yaml/snakeyaml/2.6/snakeyaml-2.6.jar:/root/.m2/repository/org/xerial/sqlite-jdbc/3.55.0.0/sqlite-jdbc-3.55.0.0.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter/5.10.2/junit-jupiter-5.10.2.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.10.2/junit-jupiter-api-5.10.2.jar:/root/.m2/repository/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar:/root/.m2/repository/org/junit/platform/junit-platform-commons/1.10.2/junit-platform-commons-1.10.2.jar:/root/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.10.2/junit-jupiter-params-5.10.2.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.10.2/junit-jupiter-engine-5.10.2.jar:/root/.m2/repository/org/junit/platform/junit-platform-engine/1.10.2/junit-platform-engine-1.10.2.jar:"/>
+    <property name="java.vm.vendor" value="Eclipse Adoptium"/>
+    <property name="sun.arch.data.model" value="64"/>
+    <property name="java.vendor.url" value="https://adoptium.net/"/>
+    <property name="user.timezone" value="GMT+08:00"/>
+    <property name="os.name" value="Linux"/>
+    <property name="java.vm.specification.version" value="25"/>
+    <property name="sun.java.launcher" value="SUN_STANDARD"/>
+    <property name="sun.boot.library.path" value="/workspace/tools/jdk-25.0.5.1+2/lib"/>
+    <property name="sun.java.command" value="/workspace/MCAgora/plugin/target/surefire/surefirebooter-20261213190041965_3.jar /workspace/MCAgora/plugin/target/surefire 2026-12-13T19-00-41_829-jvmRun1 surefire-20261213190041965_1tmp surefire_0-20261213190041965_2tmp"/>
+    <property name="jdk.debug" value="release"/>
+    <property name="surefire.test.class.path" value="/workspace/MCAgora/plugin/target/test-classes:/workspace/MCAgora/plugin/target/classes:/root/.m2/repository/org/spigotmc/spigot-api/26.1.2-R0.1-SNAPSHOT/spigot-api-26.1.2-R0.1-SNAPSHOT.jar:/root/.m2/repository/com/google/guava/guava/33.5.0-jre/guava-33.5.0-jre.jar:/root/.m2/repository/com/google/guava/failureaccess/1.0.3/failureaccess-1.0.3.jar:/root/.m2/repository/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar:/root/.m2/repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar:/root/.m2/repository/com/google/errorprone/error_prone_annotations/2.41.0/error_prone_annotations-2.41.0.jar:/root/.m2/repository/com/google/j2objc/j2objc-annotations/3.1/j2objc-annotations-3.1.jar:/root/.m2/repository/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar:/root/.m2/repository/org/joml/joml/1.10.8/joml-1.10.8.jar:/root/.m2/repository/net/md-5/bungeecord-serializer/1.21-R0.4/bungeecord-serializer-1.21-R0.4.jar:/root/.m2/repository/net/md-5/bungeecord-chat/1.21-R0.4/bungeecord-chat-1.21-R0.4.jar:/root/.m2/repository/net/md-5/bungeecord-dialog/1.21-R0.4/bungeecord-dialog-1.21-R0.4.jar:/root/.m2/repository/org/yaml/snakeyaml/2.6/snakeyaml-2.6.jar:/root/.m2/repository/org/xerial/sqlite-jdbc/3.55.0.0/sqlite-jdbc-3.55.0.0.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter/5.10.2/junit-jupiter-5.10.2.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.10.2/junit-jupiter-api-5.10.2.jar:/root/.m2/repository/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar:/root/.m2/repository/org/junit/platform/junit-platform-commons/1.10.2/junit-platform-commons-1.10.2.jar:/root/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.10.2/junit-jupiter-params-5.10.2.jar:/root/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.10.2/junit-jupiter-engine-5.10.2.jar:/root/.m2/repository/org/junit/platform/junit-platform-engine/1.10.2/junit-platform-engine-1.10.2.jar:"/>
+    <property name="sun.cpu.endian" value="little"/>
+    <property name="user.home" value="/root"/>
+    <property name="user.language" value="en"/>
+    <property name="java.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.version.date" value="2026-11-17"/>
+    <property name="java.home" value="/workspace/tools/jdk-25.0.5.1+2"/>
+    <property name="file.separator" value="/"/>
+    <property name="basedir" value="/workspace/MCAgora/plugin"/>
+    <property name="java.vm.compressedOopsMode" value="32-bit"/>
+    <property name="line.separator" value="&#10;"/>
+    <property name="java.specification.name" value="Java Platform API Specification"/>
+    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+    <property name="surefire.real.class.path" value="/workspace/MCAgora/plugin/target/surefire/surefirebooter-20261213190041965_3.jar"/>
+    <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+    <property name="java.runtime.version" value="25.0.5.1+2-LTS"/>
+    <property name="user.name" value="root"/>
+    <property name="stdout.encoding" value="UTF-8"/>
+    <property name="path.separator" value=":"/>
+    <property name="os.version" value="6.6.0-72.0.0.76.r1014_62.hce3.aarch64"/>
+    <property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+    <property name="file.encoding" value="UTF-8"/>
+    <property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+    <property name="java.vendor.version" value="Temurin-25.0.5.1+2"/>
+    <property name="localRepository" value="/root/.m2/repository"/>
+    <property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+    <property name="java.io.tmpdir" value="/tmp"/>
+    <property name="java.version" value="25.0.5.1"/>
+    <property name="user.dir" value="/workspace/MCAgora/plugin"/>
+    <property name="os.arch" value="aarch64"/>
+    <property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+    <property name="native.encoding" value="UTF-8"/>
+    <property name="java.library.path" value="/usr/java/packages/lib:/usr/lib64:/lib64:/lib:/usr/lib"/>
+    <property name="java.vm.info" value="mixed mode, sharing"/>
+    <property name="stderr.encoding" value="UTF-8"/>
+    <property name="java.vendor" value="Eclipse Adoptium"/>
+    <property name="java.vm.version" value="25.0.5.1+2-LTS"/>
+    <property name="stdin.encoding" value="UTF-8"/>
+    <property name="sun.io.unicode.encoding" value="UnicodeLittle"/>
+    <property name="java.class.version" value="69.0"/>
+  </properties>
+  <testcase name="concurrentTransfersPreserveTotalBalance" classname="com.mcagora.storage.WriteQueueConcurrencyTest" time="1.462">
+    <system-out><![CDATA[[压测] 8线程 × 500 笔 = 4000 笔提交，其中 0 笔因余额不足被事务拒绝
+]]></system-out>
+    <system-err><![CDATA[Dec 13, 2026 7:00:43 PM com.mcagora.storage.Database initSchema
+INFO: Schema 就绪: 11 条 DDL（含索引）幂等执行完成
+Dec 13, 2026 7:00:43 PM com.mcagora.storage.Database open
+INFO: SQLite 就绪: /tmp/mcagora-test-2715759244338019629.db (WAL, 串行写队列已启动)
+Dec 13, 2026 7:00:44 PM com.mcagora.storage.Database close
+INFO: SQLite 已关闭
+]]></system-err>
+  </testcase>
+  <testcase name="rollbackKeepsBalanceIntact" classname="com.mcagora.storage.WriteQueueConcurrencyTest" time="0.045">
+    <system-err><![CDATA[Dec 13, 2026 7:00:44 PM com.mcagora.storage.Database initSchema
+INFO: Schema 就绪: 11 条 DDL（含索引）幂等执行完成
+Dec 13, 2026 7:00:44 PM com.mcagora.storage.Database open
+INFO: SQLite 就绪: /tmp/mcagora-test-342479156061697154.db (WAL, 串行写队列已启动)
+Dec 13, 2026 7:00:44 PM com.mcagora.storage.WriteQueue executeTask
+WARNING: 写任务失败并已回滚: must-rollback: 事务后半段失败
+java.lang.ArithmeticException: 事务后半段失败
+	at com.mcagora.storage.WriteQueueConcurrencyTest.lambda$rollbackKeepsBalanceIntact$0(WriteQueueConcurrencyTest.java:208)
+	at com.mcagora.storage.WriteQueue.executeTask(WriteQueue.java:124)
+	at com.mcagora.storage.WriteQueue.runLoop(WriteQueue.java:109)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+
+Dec 13, 2026 7:00:44 PM com.mcagora.storage.Database close
+INFO: SQLite 已关闭
+]]></system-err>
+  </testcase>
+  <testcase name="negativeBalanceRejected" classname="com.mcagora.storage.WriteQueueConcurrencyTest" time="0.276">
+    <system-err><![CDATA[Dec 13, 2026 7:00:44 PM com.mcagora.storage.Database initSchema
+INFO: Schema 就绪: 11 条 DDL（含索引）幂等执行完成
+Dec 13, 2026 7:00:44 PM com.mcagora.storage.Database open
+INFO: SQLite 就绪: /tmp/mcagora-test-8806269904282775759.db (WAL, 串行写队列已启动)
+Dec 13, 2026 7:00:44 PM com.mcagora.storage.WriteQueue executeTask
+WARNING: 写任务失败并已回滚: transfer: 余额不足
+java.lang.ArithmeticException: 余额不足
+	at com.mcagora.storage.WriteQueueConcurrencyTest.lambda$transfer$0(WriteQueueConcurrencyTest.java:127)
+	at com.mcagora.storage.WriteQueue.executeTask(WriteQueue.java:124)
+	at com.mcagora.storage.WriteQueue.runLoop(WriteQueue.java:109)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+
+Dec 13, 2026 7:00:44 PM com.mcagora.storage.Database close
+INFO: SQLite 已关闭
+]]></system-err>
+  </testcase>
+</testsuite>
