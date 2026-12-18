@@ -1,0 +1,52 @@
+# McAgora 系统商店目录（§4.2/§8.4）
+# sell 缺省 = buy × 60%（sell-rate，四舍五入到 0.01）；sell: none = 不可卖；sell: <数字> = 覆盖价
+# §8.4 四个示例原样保留：面包 5.00/3.00、铁锭 20.00/12.00、钻石 200.00/120.00、圆石 1.00/不可卖
+
+categories:
+  矿物与金属:
+    - {material: IRON_INGOT, buy: 20.00, sell: 12.00}
+    - {material: GOLD_INGOT, buy: 60.00}
+    - {material: COPPER_INGOT, buy: 8.00}
+    - {material: DIAMOND, buy: 200.00, sell: 120.00}
+    - {material: EMERALD, buy: 120.00}
+    - {material: LAPIS_LAZULI, buy: 6.00}
+    - {material: QUARTZ, buy: 12.00}
+    - {material: COAL, buy: 6.00}
+    - {material: REDSTONE, buy: 8.00}
+    - {material: AMETHYST_SHARD, buy: 15.00}
+  食物与农产品:
+    - {material: BREAD, buy: 5.00, sell: 3.00}
+    - {material: COOKED_BEEF, buy: 6.00}
+    - {material: COOKED_PORKCHOP, buy: 6.00}
+    - {material: COOKED_CHICKEN, buy: 5.00}
+    - {material: CARROT, buy: 2.00}
+    - {material: POTATO, buy: 2.00}
+    - {material: WHEAT, buy: 2.50}
+    - {material: PUMPKIN, buy: 4.00}
+    - {material: MELON_SLICE, buy: 1.50}
+    - {material: SUGAR_CANE, buy: 2.00}
+    - {material: EGG, buy: 2.00}
+    - {material: HONEYCOMB, buy: 10.00}
+  怪物掉落:
+    - {material: ROTTEN_FLESH, buy: 2.00}
+    - {material: BONE, buy: 3.00}
+    - {material: STRING, buy: 3.50}
+    - {material: GUNPOWDER, buy: 8.00}
+    - {material: SPIDER_EYE, buy: 5.00}
+    - {material: ENDER_PEARL, buy: 40.00}
+    - {material: BLAZE_ROD, buy: 30.00}
+    - {material: SLIME_BALL, buy: 6.00}
+    - {material: PHANTOM_MEMBRANE, buy: 18.00}
+  建筑与杂货:
+    - {material: COBBLESTONE, buy: 1.00, sell: none}
+    - {material: OAK_LOG, buy: 3.00}
+    - {material: GLASS, buy: 3.00}
+    - {material: TORCH, buy: 1.50}
+    - {material: OBSIDIAN, buy: 30.00}
+    - {material: WHITE_WOOL, buy: 4.00}
+    - {material: LEATHER, buy: 6.00}
+    - {material: PAPER, buy: 4.00}
+    - {material: BOOK, buy: 8.00}
+    - {material: ARROW, buy: 1.00}
+    - {material: ENDER_EYE, buy: 90.00}
+    - {material: EXPERIENCE_BOTTLE, buy: 12.00}

@@ -41,6 +41,25 @@ public final class AuditLog {
     public static final String LAND_RELEASE = "LAND_RELEASE";
     public static final String LAND_RELEASE_DONE = "LAND_RELEASE_DONE";
     public static final String GADMIN_LAND_RELEASE = "GADMIN_LAND_RELEASE";
+    // Phase 3 动作清单（§4/§11.7）
+    public static final String SHOP_BUY = "SHOP_BUY";
+    public static final String SHOP_SELL = "SHOP_SELL";
+    public static final String MARKET_LIST = "MARKET_LIST";
+    public static final String MARKET_CANCEL = "MARKET_CANCEL";
+    public static final String MARKET_BUY = "MARKET_BUY";
+    public static final String MARKET_SOLD = "MARKET_SOLD";
+    public static final String MARKET_EXPIRE = "MARKET_EXPIRE";
+    public static final String BASE_TAX = "BASE_TAX";
+    public static final String FUND_FEE_IN = "FUND_FEE_IN";
+    public static final String DELIVER_PENDING = "DELIVER_PENDING";
+    public static final String MAIL_IN = "MAIL_IN";
+    public static final String MAIL_CLAIM = "MAIL_CLAIM";
+    public static final String ESCROW_HOLD = "ESCROW_HOLD";
+    public static final String ESCROW_RELEASE = "ESCROW_RELEASE";
+    public static final String TASK_REWARD = "TASK_REWARD";
+    public static final String TASK_BONUS = "TASK_BONUS";
+    public static final String CHECKIN = "CHECKIN";
+    public static final String ONLINE_REWARD = "ONLINE_REWARD";
 
     private AuditLog() {}
 

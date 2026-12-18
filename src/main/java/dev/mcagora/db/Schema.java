@@ -117,6 +117,99 @@ public final class Schema {
             "CREATE INDEX idx_land_leases_guild ON land_leases(guild_id)",
             "CREATE INDEX idx_land_leases_state ON land_leases(state)"
         });
+        // v3：Phase 3 商店/市场/任务/邮箱（§4/§8.3~8.7）。
+        // item_bytes 为主线程序列化后的不透明字节（ItemCodec），领域层不解析；
+        // pending_deliveries 为"发货统一模式"的待投递记录（扣款与投递记录同事务落库）。
+        MIGRATIONS.put(3, new String[]{
+            """
+            CREATE TABLE market_listings(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              seller_uuid TEXT NOT NULL,
+              item_bytes BLOB NOT NULL,
+              item_name TEXT NOT NULL,
+              unit_price_cents INTEGER NOT NULL CHECK(unit_price_cents > 0),
+              quantity INTEGER NOT NULL CHECK(quantity > 0),
+              created_at INTEGER NOT NULL,
+              expire_at INTEGER NOT NULL,
+              status TEXT NOT NULL DEFAULT 'ACTIVE'
+                CHECK(status IN ('ACTIVE','SOLD','CANCELLED','EXPIRED')),
+              buyer_uuid TEXT,
+              sold_at INTEGER
+            )
+            """,
+            "CREATE INDEX idx_listings_seller ON market_listings(seller_uuid, status)",
+            "CREATE INDEX idx_listings_active ON market_listings(status, expire_at)",
+            """
+            CREATE TABLE mail_items(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              owner_uuid TEXT NOT NULL,
+              item_bytes BLOB NOT NULL,
+              item_name TEXT NOT NULL,
+              quantity INTEGER NOT NULL,
+              reason TEXT NOT NULL,
+              created_at INTEGER NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_mail_owner ON mail_items(owner_uuid)",
+            """
+            CREATE TABLE market_escrow(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              owner_uuid TEXT NOT NULL,
+              item_bytes BLOB NOT NULL,
+              item_name TEXT NOT NULL,
+              quantity INTEGER NOT NULL,
+              reason TEXT NOT NULL,
+              created_at INTEGER NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_escrow_owner ON market_escrow(owner_uuid)",
+            """
+            CREATE TABLE pending_deliveries(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              target_uuid TEXT NOT NULL,
+              item_bytes BLOB NOT NULL,
+              item_name TEXT NOT NULL,
+              quantity INTEGER NOT NULL,
+              reason TEXT NOT NULL,
+              created_at INTEGER NOT NULL,
+              delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1))
+            )
+            """,
+            "CREATE INDEX idx_pending_undelivered ON pending_deliveries(delivered, created_at)",
+            """
+            CREATE TABLE player_tasks(
+              uuid TEXT NOT NULL,
+              day TEXT NOT NULL,
+              slot INTEGER NOT NULL CHECK(slot IN (0,1,2)),
+              type TEXT NOT NULL CHECK(type IN ('GATHER','KILL','TRADE')),
+              target INTEGER NOT NULL,
+              progress INTEGER NOT NULL DEFAULT 0,
+              reward_cents INTEGER NOT NULL,
+              completed_at INTEGER,
+              PRIMARY KEY(uuid, day, slot)
+            )
+            """,
+            """
+            CREATE TABLE player_daily(
+              uuid TEXT NOT NULL,
+              day TEXT NOT NULL,
+              checkin_streak INTEGER NOT NULL DEFAULT 0,
+              checkin_at INTEGER,
+              online_seconds INTEGER NOT NULL DEFAULT 0,
+              online_reward_paid INTEGER NOT NULL DEFAULT 0,
+              all_bonus_paid INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY(uuid, day)
+            )
+            """,
+            """
+            CREATE TABLE trade_partners(
+              uuid TEXT NOT NULL,
+              day TEXT NOT NULL,
+              partner TEXT NOT NULL,
+              PRIMARY KEY(uuid, day, partner)
+            )
+            """
+        });
     }
 
     private Schema() {}

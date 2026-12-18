@@ -9,6 +9,12 @@ import dev.mcagora.guild.GuildRules;
 import dev.mcagora.guild.GuildService;
 import dev.mcagora.land.LandRules;
 import dev.mcagora.land.LandService;
+import dev.mcagora.market.DeliveryService;
+import dev.mcagora.market.MarketRules;
+import dev.mcagora.market.MarketService;
+import dev.mcagora.market.RealFundPool;
+import dev.mcagora.task.DailyService;
+import dev.mcagora.task.TaskService;
 import dev.mcagora.util.Ids;
 import dev.mcagora.util.Result;
 
@@ -37,10 +43,17 @@ public final class TestEnv implements AutoCloseable {
     public final GuildRules rules;
     public final LandRules landRules;
     public final LandService land;
+    public final MarketRules marketRules;
+    public final DeliveryService delivery;
+    public final MarketService market;
+    public final TaskService tasks;
+    public final DailyService daily;
 
     private TestEnv(Path dbFile, Database db, WriteQueue queue, DataCache cache,
                     Ledger ledger, GuildService guilds, GuildRules rules,
-                    LandRules landRules, LandService land) {
+                    LandRules landRules, LandService land,
+                    MarketRules marketRules, DeliveryService delivery,
+                    MarketService market, TaskService tasks, DailyService daily) {
         this.dbFile = dbFile;
         this.db = db;
         this.queue = queue;
@@ -50,6 +63,11 @@ public final class TestEnv implements AutoCloseable {
         this.rules = rules;
         this.landRules = landRules;
         this.land = land;
+        this.marketRules = marketRules;
+        this.delivery = delivery;
+        this.market = market;
+        this.tasks = tasks;
+        this.daily = daily;
     }
 
     public static TestEnv create() throws Exception {
@@ -77,7 +95,17 @@ public final class TestEnv implements AutoCloseable {
         LandService land = new LandService(db, queue, () -> landRules, () -> ZONE,
                 cache::putGuild);
         land.loadCacheNow();
-        return new TestEnv(file, db, queue, cache, ledger, guilds, rules, landRules, land);
+        MarketRules marketRules = MarketRules.defaults();
+        DeliveryService delivery = new DeliveryService(db, queue, () -> marketRules);
+        RealFundPool fundPool = new RealFundPool();
+        MarketService market = new MarketService(db, queue, cache, () -> marketRules,
+                fundPool, (conn, buyer, seller, now) ->
+                        TaskService.progressTrade(conn, buyer, seller, now, marketRules, ZONE));
+        market.loadCacheNow();
+        TaskService tasks = new TaskService(db, queue, () -> marketRules, () -> ZONE, cache);
+        DailyService daily = new DailyService(db, queue, () -> marketRules, () -> ZONE, cache);
+        return new TestEnv(file, db, queue, cache, ledger, guilds, rules, landRules, land,
+                marketRules, delivery, market, tasks, daily);
     }
 
     /** 等待队列任务完成并返回 Result（失败即抛出，避免测试静默通过）。 */

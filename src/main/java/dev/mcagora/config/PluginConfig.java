@@ -2,6 +2,7 @@ package dev.mcagora.config;
 
 import dev.mcagora.guild.GuildRules;
 import dev.mcagora.land.LandRules;
+import dev.mcagora.market.MarketRules;
 import org.bukkit.Material;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -10,6 +11,7 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -24,6 +26,14 @@ public record PluginConfig(
         List<String> coinLore,
         GuildRules rules,
         LandRules land,
+        MarketRules market,
+        boolean dropsEnabled,
+        int dropsNormalMin,
+        int dropsNormalMax,
+        int dropsEliteMin,
+        int dropsEliteMax,
+        List<String> dropsEliteTypes,
+        int dropsMaxDistanceBlocks,
         long fundWarnThresholdCents,
         boolean backupEnabled,
         LocalTime backupTime,
@@ -79,6 +89,48 @@ public record PluginConfig(
                 c.getInt("land.warn-multiplier-days", 3),
                 c.getBoolean("land.op-bypass", true));
 
+        // market/tasks/daily 节（§4/§8.3~8.7，Phase 3）
+        MarketRules market = new MarketRules(
+                (int) Math.round(new BigDecimal(c.getString("market.base-tax", "0.05"))
+                        .movePointRight(3).doubleValue()),
+                c.getInt("market.max-listings", 10),
+                c.getLong("market.listing-hours", 48L),
+                c.getInt("market.mail-capacity", 36),
+                new BigDecimal(c.getString("shop.sell-rate", "0.60")).doubleValue(),
+                c.getInt("tasks.gather-target", 64),
+                c.getInt("tasks.kill-target", 16),
+                c.getInt("tasks.trade-target", 1),
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("tasks.reward-gather", "30.00"))),
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("tasks.reward-kill", "40.00"))),
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("tasks.reward-trade", "30.00"))),
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("tasks.bonus-all", "50.00"))),
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("daily.checkin-reward", "20.00"))),
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("daily.checkin-streak-7", "100.00"))),
+                c.getInt("daily.checkin-streak-days", 7),
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("daily.online-reward", "10.00"))),
+                c.getInt("daily.online-interval-minutes", 30) * 60,
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("daily.online-daily-cap", "80.00"))));
+
+        // 打怪掉落（§8.7）
+        boolean dropsEnabled = c.getBoolean("drops.enabled", true);
+        int normalMin = c.getInt("drops.normal-min", 1);
+        int normalMax = c.getInt("drops.normal-max", 3);
+        int eliteMin = c.getInt("drops.elite-min", 10);
+        int eliteMax = c.getInt("drops.elite-max", 20);
+        List<String> eliteTypes = new ArrayList<>(c.getStringList("drops.elite-types"));
+        if (eliteTypes.isEmpty()) {
+            eliteTypes = List.of("WITHER", "WARDEN", "ELDER_GUARDIAN", "RAVAGER", "EVOKER");
+        }
+        int dropRange = c.getInt("drops.max-distance", 16);
+
         boolean backupEnabled = c.getBoolean("backup.enabled", true);
         LocalTime backupTime;
         try {
@@ -89,8 +141,9 @@ public record PluginConfig(
         int keep = Math.max(1, c.getInt("backup.keep", 7));
 
         Path dbFile = plugin.getDataFolder().toPath().resolve(c.getString("storage.file", "mcagora.db"));
-        return new PluginConfig(tz, rate, starting, mat, cmd, name, lore, rules, land, threshold,
-                backupEnabled, backupTime, keep, dbFile);
+        return new PluginConfig(tz, rate, starting, mat, cmd, name, lore, rules, land, market,
+                dropsEnabled, normalMin, normalMax, eliteMin, eliteMax, eliteTypes, dropRange,
+                threshold, backupEnabled, backupTime, keep, dbFile);
     }
 
     public boolean validateName(String name) {

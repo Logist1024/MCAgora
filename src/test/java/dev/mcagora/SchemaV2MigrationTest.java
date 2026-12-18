@@ -49,7 +49,8 @@ class SchemaV2MigrationTest {
                 try (Statement st = env.db.writeConnection().createStatement();
                      ResultSet rs = st.executeQuery("SELECT MAX(version) FROM schema_version")) {
                     assertTrue(rs.next());
-                    assertEquals(2, rs.getInt(1), "应升级到 v2");
+                    assertEquals(Schema.versions().stream().mapToInt(Integer::intValue).max().orElse(0),
+                            rs.getInt(1), "应升级到当前最新版");
                 }
                 // 旧数据完好
                 try (Statement st = env.db.writeConnection().createStatement();
@@ -78,7 +79,8 @@ class SchemaV2MigrationTest {
                 try (Statement st = env.db.writeConnection().createStatement();
                      ResultSet rs = st.executeQuery("SELECT MAX(version) FROM schema_version")) {
                     assertTrue(rs.next());
-                    assertEquals(2, rs.getInt(1));
+                    assertEquals(Schema.versions().stream().mapToInt(Integer::intValue).max().orElse(0),
+                            rs.getInt(1));
                 }
             }
         } finally {
