@@ -7,12 +7,15 @@ import dev.mcagora.db.WriteQueue;
 import dev.mcagora.economy.Ledger;
 import dev.mcagora.guild.GuildRules;
 import dev.mcagora.guild.GuildService;
+import dev.mcagora.land.LandRules;
+import dev.mcagora.land.LandService;
 import dev.mcagora.util.Ids;
 import dev.mcagora.util.Result;
 
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.ZoneId;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -22,6 +25,8 @@ import java.util.logging.Logger;
 public final class TestEnv implements AutoCloseable {
 
     public static final Logger LOG = Logger.getLogger("mcagora-test");
+    /** 测试固定时区（与生产默认一致）。 */
+    public static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     public final Path dbFile;
     public final Database db;
@@ -30,9 +35,12 @@ public final class TestEnv implements AutoCloseable {
     public final Ledger ledger;
     public final GuildService guilds;
     public final GuildRules rules;
+    public final LandRules landRules;
+    public final LandService land;
 
     private TestEnv(Path dbFile, Database db, WriteQueue queue, DataCache cache,
-                    Ledger ledger, GuildService guilds, GuildRules rules) {
+                    Ledger ledger, GuildService guilds, GuildRules rules,
+                    LandRules landRules, LandService land) {
         this.dbFile = dbFile;
         this.db = db;
         this.queue = queue;
@@ -40,6 +48,8 @@ public final class TestEnv implements AutoCloseable {
         this.ledger = ledger;
         this.guilds = guilds;
         this.rules = rules;
+        this.landRules = landRules;
+        this.land = land;
     }
 
     public static TestEnv create() throws Exception {
@@ -51,6 +61,11 @@ public final class TestEnv implements AutoCloseable {
     public static TestEnv create(GuildRules rules) throws Exception {
         Path file = Files.createTempFile("mcagora-test-", ".db");
         Files.deleteIfExists(file);
+        return open(file, rules);
+    }
+
+    /** 复用既有库文件打开（重启/升级模拟：库文件保留，连接与队列重建）。 */
+    public static TestEnv open(Path file, GuildRules rules) throws Exception {
         Database db = Database.open(file, 1);
         WriteQueue queue = new WriteQueue(db, LOG);
         Schema.migrate(db, 0);
@@ -58,7 +73,11 @@ public final class TestEnv implements AutoCloseable {
         Ledger ledger = new Ledger(db, queue, cache, LOG);
         GuildService guilds = new GuildService(db, queue, cache, () -> rules);
         guilds.loadCacheNow();
-        return new TestEnv(file, db, queue, cache, ledger, guilds, rules);
+        LandRules landRules = LandRules.defaults();
+        LandService land = new LandService(db, queue, () -> landRules, () -> ZONE,
+                cache::putGuild);
+        land.loadCacheNow();
+        return new TestEnv(file, db, queue, cache, ledger, guilds, rules, landRules, land);
     }
 
     /** 等待队列任务完成并返回 Result（失败即抛出，避免测试静默通过）。 */
@@ -99,10 +118,24 @@ public final class TestEnv implements AutoCloseable {
         return Ids.fmt(uuid(n));
     }
 
+    /** 生态时区下的时刻："2026-12-20T00:05" → epoch millis（领地日结/任务测试用）。 */
+    public static long millis(String isoDateTime) {
+        return java.time.LocalDateTime.parse(isoDateTime).atZone(ZONE).toInstant().toEpochMilli();
+    }
+
+    /** 生态时区下的日期键。 */
+    public static String day(long millis) {
+        return dev.mcagora.util.DayKey.of(millis, ZONE);
+    }
+
+    /** 置 false 可保留库文件（重启/升级模拟），由测试自行清理。 */
+    public boolean deleteOnClose = true;
+
     @Override
     public void close() throws Exception {
         queue.close();
         db.close();
+        if (!deleteOnClose) return;
         Files.deleteIfExists(dbFile);
         Files.deleteIfExists(dbFile.resolveSibling(dbFile.getFileName() + "-wal"));
         Files.deleteIfExists(dbFile.resolveSibling(dbFile.getFileName() + "-shm"));

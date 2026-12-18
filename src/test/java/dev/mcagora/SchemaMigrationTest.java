@@ -29,12 +29,12 @@ class SchemaMigrationTest {
                     }
                 }
             }
-            // 幂等：再次迁移不报错、版本不变
+            // 幂等：再次迁移不报错、版本不变（Phase 2 起 schema 升至 v2，见自检表说明）
             Schema.migrate(env.db, 1L);
             try (Statement st = env.db.writeConnection().createStatement();
                  ResultSet rs = st.executeQuery("SELECT MAX(version) FROM schema_version")) {
                 assertTrue(rs.next());
-                assertEquals(1, rs.getInt(1));
+                assertEquals(2, rs.getInt(1));
             }
         }
     }

@@ -41,6 +41,10 @@ public final class GAdminCommand implements TabExecutor {
             case "info" -> info(sender, args);
             case "list" -> list(sender);
             case "reload" -> reload(sender);
+            // Phase 2 领地管理扩展（§3.10 扩展；释放写审计）
+            case "landinfo" -> landInfo(sender, args);
+            case "landrelease" -> landRelease(sender, args);
+            case "landlist" -> landList(sender, args);
             default -> usage(sender);
         }
         return true;
@@ -116,6 +120,14 @@ public final class GAdminCommand implements TabExecutor {
                             r.value.guildName(), Money.format(r.value.fundCents()), r.value.leaderName());
                     plugin.guildCommand().broadcastToUuids(members, "fund.dissolve-refund-broadcast",
                             Money.format(r.value.fundCents()), r.value.leaderName());
+                    // 名下领地收回（决策 D-007：命令层直调 releaseByGuild，清容器后回自由池）
+                    plugin.land().releaseByGuild(snap.id(), actor(sender),
+                                    System.currentTimeMillis())
+                            .thenAccept(plots -> {
+                                for (int plot : plots) {
+                                    dev.mcagora.land.LandReleaseFlow.clearAndComplete(plugin, plot);
+                                }
+                            });
                 }));
     }
 
@@ -206,13 +218,106 @@ public final class GAdminCommand implements TabExecutor {
         plugin.messages().send(sender, "gadmin.reload-done");
     }
 
+    // ---------- 领地管理扩展（Phase 2） ----------
+
+    /** /gadmin landinfo <cx> <cz>：查看地块租约详情。 */
+    private void landInfo(CommandSender sender, String[] args) {
+        if (args.length < 3) {
+            plugin.messages().send(sender, "land.gadmin-usage");
+            return;
+        }
+        int plotId;
+        try {
+            plotId = dev.mcagora.land.GridMath.plotId(
+                    Integer.parseInt(args[1]), Integer.parseInt(args[2]));
+        } catch (NumberFormatException e) {
+            plugin.messages().send(sender, "land.plot-invalid");
+            return;
+        }
+        if (plotId < 0) {
+            plugin.messages().send(sender, "land.plot-invalid");
+            return;
+        }
+        var lease = plugin.land().lease(plotId);
+        if (lease == null) {
+            plugin.messages().send(sender, "land.info-free",
+                    Integer.parseInt(args[1]), Integer.parseInt(args[2]));
+            return;
+        }
+        var owner = plugin.cache().guild(lease.guildId());
+        plugin.messages().send(sender, "land.info-line", lease.cx(), lease.cz(),
+                lease.isNormal() ? "普通" : "高级",
+                Money.format(plugin.config().land().rentCents(lease.tier())),
+                owner == null ? "?" : owner.name());
+        plugin.messages().send(sender, "land.info-detail", lease.state(),
+                lease.paidUntilDay(), lease.autoRenew() ? "on" : "off");
+    }
+
+    /** /gadmin landrelease <cx> <cz>：强制释放（审计 GADMIN_LAND_RELEASE）。 */
+    private void landRelease(CommandSender sender, String[] args) {
+        if (args.length < 3) {
+            plugin.messages().send(sender, "land.gadmin-usage");
+            return;
+        }
+        int cx, cz;
+        try {
+            cx = Integer.parseInt(args[1]);
+            cz = Integer.parseInt(args[2]);
+        } catch (NumberFormatException e) {
+            plugin.messages().send(sender, "land.plot-invalid");
+            return;
+        }
+        int plotId = dev.mcagora.land.GridMath.plotId(cx, cz);
+        if (plotId < 0) {
+            plugin.messages().send(sender, "land.plot-invalid");
+            return;
+        }
+        plugin.land().releaseByAdmin(plotId, actor(sender), System.currentTimeMillis())
+                .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
+                    if (t != null || r == null || !r.ok) {
+                        if (r != null && !r.ok) plugin.messages().sendFail(sender, r);
+                        else plugin.messages().send(sender, "error.internal");
+                        if (t != null) plugin.getLogger().warning("[gadmin-landrelease] " + t);
+                        return;
+                    }
+                    plugin.messages().send(sender, "land.gadmin-release-done", cx, cz);
+                    dev.mcagora.land.LandReleaseFlow.clearAndComplete(plugin, plotId);
+                }));
+    }
+
+    /** /gadmin landlist <公会名>：列出公会名下地块。 */
+    private void landList(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            plugin.messages().send(sender, "land.gadmin-usage");
+            return;
+        }
+        GuildSnapshot snap = plugin.cache().guildByName(args[1]);
+        if (snap == null) {
+            plugin.messages().send(sender, "guild.guild-not-found");
+            return;
+        }
+        var leases = plugin.land().leasesOfGuild(snap.id());
+        if (leases.isEmpty()) {
+            plugin.messages().send(sender, "land.gadmin-list-empty");
+            return;
+        }
+        plugin.messages().send(sender, "land.header");
+        for (var v : leases) {
+            plugin.messages().send(sender, "land.list-line", v.cx(), v.cz(),
+                    v.isNormal() ? "普通" : "高级", v.paidUntilDay(), v.state(),
+                    v.autoRenew() ? "on" : "off");
+        }
+    }
+
     @Override
     public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
         if (args.length == 1) {
-            return List.of("create", "dissolve", "transfer", "info", "list", "reload").stream()
+            return List.of("create", "dissolve", "transfer", "info", "list", "reload",
+                            "landinfo", "landrelease", "landlist").stream()
                     .filter(s -> s.startsWith(args[0].toLowerCase())).toList();
         }
-        if (args.length == 2 && List.of("dissolve", "transfer", "info").contains(args[0].toLowerCase())) {
+        if (args.length == 2 && List.of("dissolve", "transfer", "info", "landlist")
+                .contains(args[0].toLowerCase())) {
             return plugin.cache().allGuilds().stream()
                     .map(GuildSnapshot::name)
                     .filter(n -> n.toLowerCase().startsWith(args[1].toLowerCase())).toList();

@@ -6,11 +6,11 @@
 
     <groupId>dev.mcagora</groupId>
     <artifactId>mcagora-plugin</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
     <packaging>jar</packaging>
 
     <name>McAgora</name>
-    <description>McAgora Phase 1: guild + currency foundation (Spigot 26.1.2)</description>
+    <description>McAgora Phase 2: guild + currency + territory (Spigot 26.1.2)</description>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

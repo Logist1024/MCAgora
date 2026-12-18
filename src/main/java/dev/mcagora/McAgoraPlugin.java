@@ -5,6 +5,7 @@ import dev.mcagora.cache.DataCache;
 import dev.mcagora.command.BalanceCommand;
 import dev.mcagora.command.GAdminCommand;
 import dev.mcagora.command.GuildCommand;
+import dev.mcagora.command.LandCommand;
 import dev.mcagora.command.Prompts;
 import dev.mcagora.config.Messages;
 import dev.mcagora.config.PluginConfig;
@@ -16,11 +17,17 @@ import dev.mcagora.economy.Ledger;
 import dev.mcagora.guild.GuildService;
 import dev.mcagora.gui.GuildGuiListener;
 import dev.mcagora.gui.GuildPanel;
+import dev.mcagora.gui.LandMapPanel;
+import dev.mcagora.gui.MenuListener;
+import dev.mcagora.land.LandReleaseFlow;
+import dev.mcagora.land.LandService;
+import dev.mcagora.land.LandWorld;
 import dev.mcagora.listener.PlayerListener;
 import dev.mcagora.task.FundWarnService;
 import dev.mcagora.task.ScheduledTasks;
 import dev.mcagora.util.Result;
 import org.bukkit.Bukkit;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -31,8 +38,9 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 /**
- * McAgora — 公会 + 货币基座（Phase 1）。
- * 装配顺序：配置 → SQLite(WAL) → Schema 迁移 → 缓存全量加载 → 命令/监听/任务。
+ * McAgora — 公会 + 货币基座（Phase 1）+ 领地（Phase 2）。
+ * 装配顺序：配置 → SQLite(WAL) → Schema 迁移 → 缓存全量加载（公会/领地）
+ * → 领地世界创建 + 启动对账/日结补跑 → 命令/监听/任务。
  */
 public final class McAgoraPlugin extends JavaPlugin {
 
@@ -43,12 +51,16 @@ public final class McAgoraPlugin extends JavaPlugin {
     private WriteQueue queue;
     private Ledger ledger;
     private GuildService guilds;
+    private LandService land;
+    private World landWorld;
     private CoinItem coinItem;
     private Prompts prompts;
     private GuildCommand guildCommand;
     private BalanceCommand balanceCommand;
     private GAdminCommand gadminCommand;
+    private LandCommand landCommand;
     private GuildPanel gui;
+    private LandMapPanel landMap;
     private BackupService backup;
     private FundWarnService fundWarn;
     private ScheduledTasks tasks;
@@ -107,27 +119,60 @@ public final class McAgoraPlugin extends JavaPlugin {
 
         ledger = new Ledger(db, queue, cache, getLogger());
         guilds = new GuildService(db, queue, cache, () -> config.rules());
+        land = new LandService(db, queue, () -> config.land(), () -> config.timezone(),
+                cache::putGuild);
         try {
             guilds.loadCacheNow();
+            land.loadCacheNow();
         } catch (Exception e) {
             getLogger().severe("缓存加载失败: " + e);
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
 
+        // 领地世界（§5.2）：启动即创建，边界 2000×2000
+        if (config.land().worldEnabled()) {
+            landWorld = LandWorld.ensure(this);
+        }
+
+        // 启动对账（决策 D-006/D-007）：RELEASING 中间态重放清理；解散公会残留租约补释放
+        long bootNow = System.currentTimeMillis();
+        land.reconcileOnBoot(bootNow).thenAccept(plots -> {
+            getLogger().info("[land] 启动对账：待清容器地块 " + plots.size() + " 块");
+            for (int plot : plots) {
+                LandReleaseFlow.clearAndComplete(this, plot);
+            }
+        });
+        // 错过的日结补跑（§5.5：依据持久化 last_settled_day，幂等）
+        land.settleAll(bootNow).whenComplete((report, t) -> scheduler.sync(() -> {
+            if (t != null) {
+                getLogger().warning("[land] 启动日结失败: " + t);
+                return;
+            }
+            dev.mcagora.land.LandNotifier.dispatch(this, report.notices());
+            for (int plot : report.plotsToClear()) {
+                LandReleaseFlow.clearAndComplete(this, plot);
+            }
+        }));
+
         coinItem = new CoinItem(this, () -> config);
         gui = new GuildPanel(this);
+        landMap = new LandMapPanel(this);
         backup = new BackupService(this);
         fundWarn = new FundWarnService(this);
 
         guildCommand = new GuildCommand(this);
         balanceCommand = new BalanceCommand(this);
         gadminCommand = new GAdminCommand(this);
+        landCommand = new LandCommand(this);
         register("balance", balanceCommand);
         register("guild", guildCommand);
         register("gadmin", gadminCommand);
+        register("land", landCommand);
 
         getServer().getPluginManager().registerEvents(new GuildGuiListener(this), this);
+        getServer().getPluginManager().registerEvents(new MenuListener(this), this);
+        getServer().getPluginManager().registerEvents(new dev.mcagora.land.LandListener(this), this);
         getServer().getPluginManager().registerEvents(new PlayerListener(this), this);
 
         tasks = new ScheduledTasks(this);
@@ -206,10 +251,14 @@ public final class McAgoraPlugin extends JavaPlugin {
     public WriteQueue queue() { return queue; }
     public Ledger ledger() { return ledger; }
     public GuildService guilds() { return guilds; }
+    public LandService land() { return land; }
+    public World landWorld() { return landWorld; }
     public CoinItem coinItem() { return coinItem; }
     public Prompts prompts() { return prompts; }
     public GuildCommand guildCommand() { return guildCommand; }
+    public LandCommand landCommand() { return landCommand; }
     public GuildPanel gui() { return gui; }
+    public LandMapPanel landMap() { return landMap; }
     public BackupService backup() { return backup; }
     public FundWarnService fundWarn() { return fundWarn; }
     public Scheduler scheduler() { return scheduler; }

@@ -39,8 +39,26 @@ public final class Messages {
             plugin.saveResource("messages.yml", false);
         }
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
+        // 升级平滑：用户旧文件缺的新键回退到 jar 内置默认文案
+        YamlConfiguration defaults = new YamlConfiguration();
+        try (var reader = new java.io.InputStreamReader(
+                plugin.getResource("messages.yml"), java.nio.charset.StandardCharsets.UTF_8)) {
+            defaults = YamlConfiguration.loadConfiguration(reader);
+        } catch (Exception ignored) {
+            // 内置资源读取失败时仅使用用户文件
+        }
         cache.clear();
         // 仅接受两级 section.key 叶子字符串节点；根级 prefix 单独处理
+        for (String top : defaults.getKeys(false)) {
+            if (!defaults.isConfigurationSection(top)) continue;
+            for (String sub : defaults.getConfigurationSection(top).getKeys(false)) {
+                String path = top + "." + sub;
+                if (!yaml.isConfigurationSection(path) && !defaults.isConfigurationSection(path)) {
+                    String v = yaml.getString(path, defaults.getString(path));
+                    if (v != null) cache.put(path, v);
+                }
+            }
+        }
         for (String top : yaml.getKeys(false)) {
             if (!yaml.isConfigurationSection(top)) continue;
             for (String sub : yaml.getConfigurationSection(top).getKeys(false)) {

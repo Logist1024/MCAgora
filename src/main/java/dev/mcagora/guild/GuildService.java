@@ -602,8 +602,33 @@ public final class GuildService {
         });
     }
 
-    // ---------- 查询辅助 ----------
+    // ---------- 资金池支出通道（Phase 2 租金，决策 D-008；存入通道见 donate） ----------
 
+    /**
+     * 事务内资金池扣款（§3.4/§5.2）： fund_cents ≥ 扣款额才成功，资金池永不为负
+     * （WHERE 条件 + CHECK 双保险）。必须由调用方在写队列事务内调用，
+     * 审计与业务变更同事务（§11.3/§11.7）。
+     *
+     * @return false = 资金不足或公会不存在（事务内回滚由调用方决定）
+     */
+    public static boolean tryPayFund(Connection conn, int guildId, long cents, long now,
+                                     String actor, String action, String detail) throws SQLException {
+        if (cents <= 0) throw new IllegalArgumentException("cents must be positive");
+        int updated;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE guilds SET fund_cents = fund_cents - ? "
+                        + "WHERE id=? AND dissolved=0 AND fund_cents >= ?")) {
+            ps.setLong(1, cents);
+            ps.setInt(2, guildId);
+            ps.setLong(3, cents);
+            updated = ps.executeUpdate();
+        }
+        if (updated != 1) return false;
+        AuditLog.write(conn, now, actor, action, cents, "guild:" + guildId, detail);
+        return true;
+    }
+
+    // ---------- 查询辅助 ----------
     /** 刷新某人邀请缓存（登录时）。 */
     public CompletableFuture<Void> refreshInvites(UUID uuid, long now) {
         return queue.submit(conn -> {
@@ -695,6 +720,11 @@ public final class GuildService {
             }
         }
         return list;
+    }
+
+    /** 快照只读访问（事务内）：供跨服务缓存同步（LandService 扣资金池后回填公会快照）。 */
+    public static GuildSnapshot snapshotOf(Connection conn, int guildId) throws SQLException {
+        return loadSnapshot(conn, guildId);
     }
 
     private static GuildSnapshot loadSnapshot(Connection conn, int guildId) throws SQLException {

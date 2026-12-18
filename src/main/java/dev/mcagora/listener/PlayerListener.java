@@ -34,9 +34,46 @@ public final class PlayerListener implements Listener {
                     }
                     // 资金池预警登录提醒（会长/干部，每日至多 1 次）
                     plugin.fundWarn().onJoin(p);
+                    // 领地租务离线补提醒（决策 D-010：每人每日 1 次）
+                    landLoginReminders(p, now);
                 }));
         // 快照刷新（邀请缓存）
         plugin.guilds().refreshInvites(p.getUniqueId(), now);
+    }
+
+    /** 领地登录补提醒：按租约现状汇总宽限/将到期/释放中（离线错过的日结通知由此补齐）。 */
+    private void landLoginReminders(Player p, long now) {
+        var guild = plugin.cache().guildOf(p.getUniqueId());
+        if (guild == null) return;
+        var leases = plugin.land().leasesOfGuild(guild.id());
+        if (leases.isEmpty()) return;
+        var soon = dev.mcagora.util.DayKey.plusDays(dev.mcagora.util.DayKey.of(now,
+                plugin.config().timezone()), 2);
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        for (var v : leases) {
+            boolean grace = "GRACE".equals(v.state());
+            boolean releasing = "RELEASING".equals(v.state());
+            boolean expiring = v.paidUntilDay() != null
+                    && v.paidUntilDay().compareTo(soon) <= 0;
+            if (grace || releasing || expiring) {
+                String stateText = releasing
+                        ? plugin.messages().raw("land.state-RELEASING")
+                        : grace ? plugin.messages().raw("land.state-GRACE",
+                                v.graceUntilDay() == null ? "?" : v.graceUntilDay())
+                        : plugin.messages().raw("land.state-ACTIVE");
+                lines.add(plugin.messages().raw("land.login-summary-line", v.cx(), v.cz(), stateText));
+            }
+        }
+        if (lines.isEmpty()) return;
+        // 每人每日 1 次（guild_notify 按日去重，事务内判定）
+        plugin.land().markLoginNotice(guild.id(), p.getUniqueId(), now)
+                .whenComplete((first, t) -> plugin.scheduler().sync(() -> {
+                    if (t == null && Boolean.TRUE.equals(first)) {
+                        p.sendMessage(plugin.messages().prefix()
+                                + plugin.messages().raw("land.login-summary-header"));
+                        for (String line : lines) p.sendMessage(line);
+                    }
+                }));
     }
 
     @EventHandler

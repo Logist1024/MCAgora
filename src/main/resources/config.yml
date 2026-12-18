@@ -32,7 +32,26 @@ guild:
   default-member-fee: 0.005    # 新公会成员抽成默认 0.5%
 
 fund:
-  warn-threshold: 360.00       # 资金池预警线（Phase 1 固定阈值；Phase 2 接入实际地块租金后切换为 3 天租金总额动态计算）
+  warn-threshold: 360.00       # 兜底预警线：仅对无地块公会生效；有地块公会一律用动态线（3 × 日租金总额，§3.7/D-009）
+
+land:
+  world:
+    enabled: true              # 插件启动时创建领地世界（§5.2）
+    name: mcagora_land
+    seed: 0                    # 0 = 随机种子；指定后固定地形
+  rent:
+    normal-per-day: 20.00      # 普通领地租金（金币/天/块，§8.8）
+    premium-per-day: 60.00     # 高级领地租金
+  limits:
+    normal-per-guild: 3        # 每公会普通地块上限
+    premium-per-guild: 1       # 每公会高级地块上限
+    prepaid-days-max: 30       # 一次预付/续付上限（天）
+    grace-days: 3              # 宽限期天数（§5.5）
+  auto-renew-default: true     # 新租约默认自动续费
+  warn-multiplier-days: 3      # 动态预警线倍数：3 × 日租金总额（决策 D-009）
+  op-bypass: true              # OP 默认绕过领地保护（可关）
+  # 网格固定规格（代码常量 GridMath）：62×62=3844 块 32×32 地块，
+  # 世界坐标 X/Z ∈ [-992, 991]，plot_id = cz*62+cx（决策 D-002）
 
 backup:
   enabled: true

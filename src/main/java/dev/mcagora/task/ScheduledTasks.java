@@ -41,7 +41,25 @@ public final class ScheduledTasks {
         long now = System.currentTimeMillis();
         plugin.fundWarn().evaluate(now);
         plugin.fundWarn().autoTransferCheck(now);
+        landSettle(now);
         maybeBackup(now);
+    }
+
+    /**
+     * 领地日结（§5.5）：每分钟尝试一次；是否真的有"当天未结算"由持久化 last_settled_day 决定
+     * （幂等，不依赖定时器准点）；结果回主线程派发通知与清容器（决策 D-006/D-010）。
+     */
+    private void landSettle(long now) {
+        plugin.land().settleAll(now).whenComplete((report, t) -> plugin.scheduler().sync(() -> {
+            if (t != null) {
+                plugin.getLogger().warning("[land-settle] " + t);
+                return;
+            }
+            dev.mcagora.land.LandNotifier.dispatch(plugin, report.notices());
+            for (int plot : report.plotsToClear()) {
+                dev.mcagora.land.LandReleaseFlow.clearAndComplete(plugin, plot);
+            }
+        }));
     }
 
     private void touchSeen() {

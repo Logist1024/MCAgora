@@ -93,9 +93,44 @@ public final class Schema {
             )
             """
         });
+        // v2：Phase 2 领地租约（§5，决策 D-002/D-005/D-006）。
+        // plot_id 主键天然保证"一地块至多一条租约"，两公会争租同一地块由唯一冲突兜底；
+        // 只增不改：v1 各表原样保留。
+        MIGRATIONS.put(2, new String[]{
+            """
+            CREATE TABLE land_leases(
+              plot_id INTEGER PRIMARY KEY,
+              cx INTEGER NOT NULL,
+              cz INTEGER NOT NULL,
+              guild_id INTEGER NOT NULL,
+              tier TEXT NOT NULL CHECK(tier IN ('NORMAL','PREMIUM')),
+              auto_renew INTEGER NOT NULL DEFAULT 1 CHECK(auto_renew IN (0,1)),
+              paid_until_day TEXT NOT NULL,
+              grace_until_day TEXT,
+              state TEXT NOT NULL DEFAULT 'ACTIVE'
+                CHECK(state IN ('ACTIVE','GRACE','RELEASING')),
+              last_settled_day TEXT NOT NULL,
+              rented_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_land_leases_guild ON land_leases(guild_id)",
+            "CREATE INDEX idx_land_leases_state ON land_leases(state)"
+        });
     }
 
     private Schema() {}
+
+    /** 迁移 DDL 只读访问（测试用：模拟"带着 v1 旧数据升级"场景）。 */
+    public static String[] migrationDdl(int version) {
+        String[] ddl = MIGRATIONS.get(version);
+        if (ddl == null) throw new IllegalArgumentException("unknown migration: " + version);
+        return ddl.clone();
+    }
+
+    public static java.util.Set<Integer> versions() {
+        return java.util.Collections.unmodifiableSet(MIGRATIONS.keySet());
+    }
 
     /** 在写队列线程调用（启动阶段同步执行）。 */
     public static void migrate(Database db, long nowMillis) throws SQLException {

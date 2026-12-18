@@ -30,10 +30,14 @@ public final class FundWarnService {
         return LocalDate.now(plugin.config().timezone()).toString();
     }
 
-    /** 周期评估（主线程调度调用）。 */
+    /** 周期评估（主线程调度调用）。预警线：有地块公会 = 动态（D-009）；无地块 = 兜底固定阈值。 */
     public void evaluate(long now) {
-        long threshold = plugin.config().fundWarnThresholdCents();
+        long fallback = plugin.config().fundWarnThresholdCents();
         for (GuildSnapshot snap : plugin.cache().allGuilds()) {
+            long dailyRent = plugin.land().dailyRentOfGuild(snap.id());
+            long threshold = dailyRent > 0
+                    ? (long) plugin.config().land().warnMultiplierDays() * dailyRent
+                    : fallback;
             if (snap.fundCents() >= threshold) continue;
 
             markOnce(snap.id(), "FUND_WARN", () -> {
@@ -65,13 +69,16 @@ public final class FundWarnService {
         }
     }
 
-    /** 登录提醒：会长/干部登录且资金池低于预警线，每人每日至多 1 次。 */
+    /** 登录提醒：会长/干部登录且资金池低于预警线（动态线，D-009），每人每日至多 1 次。 */
     public void onJoin(Player player) {
         GuildSnapshot snap = plugin.cache().guildOf(player.getUniqueId());
         if (snap == null) return;
         Role role = snap.roleOf(player.getUniqueId());
         if (role == null || role.rank() < Role.OFFICER.rank()) return;
-        long threshold = plugin.config().fundWarnThresholdCents();
+        long dailyRent = plugin.land().dailyRentOfGuild(snap.id());
+        long threshold = dailyRent > 0
+                ? (long) plugin.config().land().warnMultiplierDays() * dailyRent
+                : plugin.config().fundWarnThresholdCents();
         if (snap.fundCents() >= threshold) return;
         markOnce(snap.id(), "LOGIN_WARN:" + player.getUniqueId(), () ->
                 plugin.messages().send(player, "fund.warn-login-remind",

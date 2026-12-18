@@ -31,6 +31,16 @@ public final class AuditLog {
     public static final String GADMIN_DISSOLVE = "GADMIN_DISSOLVE";
     public static final String GADMIN_TRANSFER = "GADMIN_TRANSFER";
     public static final String GADMIN_RELOAD = "GADMIN_RELOAD";
+    // Phase 2 动作清单（§5/§11.7）
+    public static final String LAND_RENT = "LAND_RENT";
+    public static final String LAND_RENEW_MANUAL = "LAND_RENEW_MANUAL";
+    public static final String LAND_RENEW_AUTO = "LAND_RENEW_AUTO";
+    public static final String LAND_RENEW_AUTO_FAIL = "LAND_RENEW_AUTO_FAIL";
+    public static final String LAND_GRACE_ENTER = "LAND_GRACE_ENTER";
+    public static final String LAND_AUTO_SET = "LAND_AUTO_SET";
+    public static final String LAND_RELEASE = "LAND_RELEASE";
+    public static final String LAND_RELEASE_DONE = "LAND_RELEASE_DONE";
+    public static final String GADMIN_LAND_RELEASE = "GADMIN_LAND_RELEASE";
 
     private AuditLog() {}
 

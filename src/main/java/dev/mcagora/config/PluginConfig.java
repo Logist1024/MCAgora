@@ -1,6 +1,7 @@
 package dev.mcagora.config;
 
 import dev.mcagora.guild.GuildRules;
+import dev.mcagora.land.LandRules;
 import org.bukkit.Material;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -22,6 +23,7 @@ public record PluginConfig(
         String coinName,
         List<String> coinLore,
         GuildRules rules,
+        LandRules land,
         long fundWarnThresholdCents,
         boolean backupEnabled,
         LocalTime backupTime,
@@ -60,6 +62,23 @@ public record PluginConfig(
         long threshold = dev.mcagora.util.Money.roundCents(
                 new BigDecimal(c.getString("fund.warn-threshold", "360.00")));
 
+        // land 节（§5/§8.8）：金额以分存储
+        LandRules land = new LandRules(
+                c.getBoolean("land.world.enabled", true),
+                c.getString("land.world.name", "mcagora_land"),
+                c.getLong("land.world.seed", 0L),
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("land.rent.normal-per-day", "20.00"))),
+                dev.mcagora.util.Money.roundCents(
+                        new BigDecimal(c.getString("land.rent.premium-per-day", "60.00"))),
+                c.getInt("land.limits.normal-per-guild", 3),
+                c.getInt("land.limits.premium-per-guild", 1),
+                c.getInt("land.limits.prepaid-days-max", 30),
+                c.getInt("land.limits.grace-days", 3),
+                c.getBoolean("land.auto-renew-default", true),
+                c.getInt("land.warn-multiplier-days", 3),
+                c.getBoolean("land.op-bypass", true));
+
         boolean backupEnabled = c.getBoolean("backup.enabled", true);
         LocalTime backupTime;
         try {
@@ -70,7 +89,7 @@ public record PluginConfig(
         int keep = Math.max(1, c.getInt("backup.keep", 7));
 
         Path dbFile = plugin.getDataFolder().toPath().resolve(c.getString("storage.file", "mcagora.db"));
-        return new PluginConfig(tz, rate, starting, mat, cmd, name, lore, rules, threshold,
+        return new PluginConfig(tz, rate, starting, mat, cmd, name, lore, rules, land, threshold,
                 backupEnabled, backupTime, keep, dbFile);
     }
 

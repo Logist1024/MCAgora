@@ -488,6 +488,15 @@ public final class GuildCommand implements TabExecutor {
                             Player p = plugin.getServer().getPlayer(u);
                             if (p != null) p.sendMessage(plugin.messages().prefix() + msg);
                         }
+                        // 名下领地收回（决策 D-007：解散即释放，清容器后回自由池）
+                        final int dissolvedGuildId = snap.id();
+                        plugin.land().releaseByGuild(dissolvedGuildId,
+                                        player.getUniqueId().toString(), now)
+                                .thenAccept(plots -> {
+                                    for (int plot : plots) {
+                                        dev.mcagora.land.LandReleaseFlow.clearAndComplete(plugin, plot);
+                                    }
+                                });
                         if (plugin.gui().isViewing(player)) player.closeInventory();
                     }));
             return;
