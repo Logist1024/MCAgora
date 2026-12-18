@@ -11,6 +11,7 @@ import dev.mcagora.command.MailCommand;
 import dev.mcagora.command.MarketCommand;
 import dev.mcagora.command.Prompts;
 import dev.mcagora.command.ShopCommand;
+import dev.mcagora.command.WebCommand;
 import dev.mcagora.config.Messages;
 import dev.mcagora.config.PluginConfig;
 import dev.mcagora.db.Database;
@@ -39,11 +40,18 @@ import dev.mcagora.market.ItemCodec;
 import dev.mcagora.market.MarketService;
 import dev.mcagora.market.RealFundPool;
 import dev.mcagora.shop.ShopCatalog;
+import dev.mcagora.special.SpecialCatalog;
+import dev.mcagora.special.SpecialItemListener;
+import dev.mcagora.special.SpecialItemService;
 import dev.mcagora.task.DailyService;
 import dev.mcagora.task.FundWarnService;
 import dev.mcagora.task.ScheduledTasks;
 import dev.mcagora.task.TaskService;
 import dev.mcagora.util.Result;
+import dev.mcagora.web.PluginWebApi;
+import dev.mcagora.web.TokenService;
+import dev.mcagora.web.WebServer;
+import dev.mcagora.web.WebSupport;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -79,6 +87,12 @@ public final class McAgoraPlugin extends JavaPlugin {
     private TaskService taskService;
     private DailyService daily;
     private volatile ShopCatalog shopCatalog;
+    private volatile SpecialCatalog specialCatalog;
+    private SpecialItemService specials;
+    private TokenService webTokens;
+    private WebSupport.SessionManager webSessions;
+    private WebSupport.ConfirmTokens webConfirms;
+    private WebServer webServer;
     private CoinItem coinItem;
     private Prompts prompts;
     private GuildCommand guildCommand;
@@ -89,6 +103,8 @@ public final class McAgoraPlugin extends JavaPlugin {
     private MarketCommand marketCommand;
     private MailCommand mailCommand;
     private DailyCommand dailyCommand;
+    private WebCommand webCommand;
+    private SpecialItemListener specialListener;
     private GuildPanel gui;
     private LandMapPanel landMap;
     private ShopGui shopGui;
@@ -235,6 +251,34 @@ public final class McAgoraPlugin extends JavaPlugin {
         register("mail", mailCommand);
         register("checkin", dailyCommand);
         register("tasks", dailyCommand);
+        // Phase 4：特殊物品 + 网页
+        specialCatalog = loadSpecialCatalog();
+        specialListener = new SpecialItemListener(this);
+        SpecialItemService.ItemEncoder encoder = new SpecialItemService.ItemEncoder() {
+            @Override
+            public byte[] encode(dev.mcagora.special.SpecialCatalog.Entry entry, int qty,
+                                 String itemName) {
+                // 编码在调用方主线程执行；特殊物品为确定性模板（材质/名称/lore/CMD/PDC）
+                var stack = specialListener.build(entry, 1);
+                return dev.mcagora.market.ItemCodec.encode(McAgoraPlugin.this, stack);
+            }
+
+            @Override
+            public String itemName(dev.mcagora.special.SpecialCatalog.Entry entry) {
+                return dev.mcagora.market.ItemCodec.nameOf(
+                        specialListener.build(entry, 1));
+            }
+        };
+        specials = new SpecialItemService(db, queue, () -> specialCatalog, encoder);
+        getServer().getPluginManager().registerEvents(specialListener, this);
+        webCommand = new WebCommand(this);
+        register("web", webCommand);
+        webTokens = new TokenService(queue, () -> config.web().tokenDays());
+        webSessions = new WebSupport.SessionManager(config.web().sessionHours() * 3_600_000L);
+        webConfirms = new WebSupport.ConfirmTokens(60_000L);
+        PluginWebApi webApi = new PluginWebApi(this, webTokens, webConfirms,
+                () -> config.web().modules());
+        startWeb(webApi);
 
         getServer().getPluginManager().registerEvents(new GuildGuiListener(this), this);
         getServer().getPluginManager().registerEvents(new MenuListener(this), this);
@@ -269,6 +313,10 @@ public final class McAgoraPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         if (tasks != null) tasks.stop();
+        if (webServer != null) {
+            webServer.stop();
+            webServer = null;
+        }
         // 停服前把在线玩家 last_seen 落库（会长离线判定依据）
         if (queue != null && db != null) {
             long now = System.currentTimeMillis();
@@ -337,6 +385,66 @@ public final class McAgoraPlugin extends JavaPlugin {
         return catalog;
     }
 
+    /** 特殊物品目录加载：数据目录 special-items.yml 优先，缺省从 jar 提取（§6/§8.9）。 */
+    private SpecialCatalog loadSpecialCatalog() {
+        File file = new File(getDataFolder(), "special-items.yml");
+        if (!file.exists()) {
+            try {
+                saveResource("special-items.yml", false);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
+        if (yaml.getConfigurationSection("items") == null) {
+            try (var in = getResource("special-items.yml")) {
+                YamlConfiguration def = new YamlConfiguration();
+                def.loadFromString(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                yaml = def;
+            } catch (Exception e) {
+                getLogger().warning("[special] 内置目录读取失败: " + e);
+            }
+        }
+        SpecialCatalog catalog = new SpecialCatalog(yaml);
+        getLogger().info("[special] 目录加载：" + catalog.all().size() + " 件特殊物品");
+        return catalog;
+    }
+
+    /** 内嵌网页服务启动（§11.6/D-023：监听地址安全规则不满足即拒绝）。 */
+    private void startWeb(PluginWebApi api) {
+        var web = config.web();
+        if (!web.enabled()) {
+            getLogger().info("[web] 网页服务已关闭（web.enabled=false）");
+            return;
+        }
+        try {
+            javax.net.ssl.SSLContext tls = null;
+            boolean tlsEnabled = web.tlsEnabled();
+            if (tlsEnabled) {
+                char[] pass = web.tlsPassword().toCharArray();
+                var keyStore = java.security.KeyStore.getInstance("PKCS12");
+                try (var in = Files.newInputStream(java.nio.file.Path.of(web.tlsKeystore()))) {
+                    keyStore.load(in, pass);
+                }
+                var kmf = javax.net.ssl.KeyManagerFactory.getInstance(
+                        javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+                kmf.init(keyStore, pass);
+                tls = javax.net.ssl.SSLContext.getInstance("TLS");
+                tls.init(kmf.getKeyManagers(), null, null);
+            }
+            var limiter = new WebSupport.LoginRateLimiter(web.maxFailures(),
+                    web.windowMinutes() * 60_000L, web.lockMinutes() * 60_000L);
+            webServer = WebServer.start(web.bind(), web.port(), api, webSessions, limiter,
+                    tlsEnabled, tls, web.trustProxy(), web.allowPlainHttp(),
+                    web.maxBodyBytes());
+            getLogger().info("[web] 网页服务已启动：http" + (tlsEnabled ? "s" : "") + "://"
+                    + web.bind() + ":" + webServer.port() + "（token 用法见 /web）");
+        } catch (IllegalArgumentException e) {
+            getLogger().severe("[web] " + e.getMessage());
+        } catch (Exception e) {
+            getLogger().severe("[web] 网页服务启动失败: " + e);
+        }
+    }
+
     public String formatDate(long epochMillis) {
         DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
                 .withZone(config.timezone());
@@ -366,6 +474,12 @@ public final class McAgoraPlugin extends JavaPlugin {
     public TaskService tasks() { return taskService; }
     public DailyService daily() { return daily; }
     public ShopCatalog shopCatalog() { return shopCatalog; }
+    public SpecialCatalog specialCatalog() { return specialCatalog; }
+    public SpecialItemService specials() { return specials; }
+    public SpecialItemListener specialListener() { return specialListener; }
+    public TokenService webTokens() { return webTokens; }
+    public WebSupport.SessionManager webSessions() { return webSessions; }
+    public WebCommand webCommand() { return webCommand; }
     public CoinItem coinItem() { return coinItem; }
     public Prompts prompts() { return prompts; }
     public GuildCommand guildCommand() { return guildCommand; }

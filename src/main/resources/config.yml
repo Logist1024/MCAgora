@@ -103,3 +103,29 @@ storage:
   file: mcagora.db             # 相对插件数据目录
 
 debug: false
+
+special:
+  catalog-file: special-items.yml   # 特殊物品目录（§6/§8.9；三类各 3 件，限量品并发防超卖）
+  shop-category: true               # 商店 GUI 增加"特殊物品"分类
+
+web:
+  enabled: true                     # 内嵌网页服务（§11.6，同 JVM 同一串行写队列）
+  bind: "127.0.0.1"                 # 默认仅本机（§11.4/D-023：非本机地址须 TLS/可信反代/显式明文）
+  port: 8080
+  token-days: 7                     # token 有效期（§11.4）
+  session-hours: 24                 # 会话有效期
+  max-failures: 5                   # 同 IP 失败 N 次（10 分钟窗口）
+  window-minutes: 10
+  lock-minutes: 15
+  trust-proxy: false                # 声明处于可信反向代理之后（信任 X-Forwarded-For）
+  allow-plain-http: false           # 显式允许非本机明文 HTTP（不推荐）
+  max-body-bytes: 65536
+  tls:
+    enabled: false                  # 内嵌 TLS（PKCS12 证书库，§11.6）
+    keystore: ""
+    password: ""
+  modules:                          # 按模块只读/读写灰度（off/readonly/readwrite）
+    overview: readwrite
+    guild: readwrite
+    land: readwrite
+    shopmarket: readwrite

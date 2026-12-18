@@ -6,11 +6,11 @@
 
     <groupId>dev.mcagora</groupId>
     <artifactId>mcagora-plugin</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
     <packaging>jar</packaging>
 
     <name>McAgora</name>
-    <description>McAgora Phase 3: guild + currency + territory + market (Spigot 26.1.2)</description>
+    <description>McAgora Phase 4: special items + web console (Spigot 26.1.2)</description>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -48,6 +48,13 @@
             <artifactId>junit-jupiter</artifactId>
             <version>${junit.version}</version>
             <scope>test</scope>
+        </dependency>
+        <!-- Gson：spigot-api 传递依赖（服务端自带）；测试侧显式 test scope 引用 -->
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.13.2</version>
+            <scope>provided</scope>
         </dependency>
     </dependencies>
 

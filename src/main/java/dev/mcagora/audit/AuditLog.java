@@ -60,6 +60,17 @@ public final class AuditLog {
     public static final String TASK_BONUS = "TASK_BONUS";
     public static final String CHECKIN = "CHECKIN";
     public static final String ONLINE_REWARD = "ONLINE_REWARD";
+    // Phase 4 动作清单（§6/§7/§11.7）
+    public static final String SPECIAL_BUY = "SPECIAL_BUY";
+    public static final String SPECIAL_GIVE = "SPECIAL_GIVE";
+    public static final String SPECIAL_USE = "SPECIAL_USE";
+    public static final String WEB_LOGIN = "WEB_LOGIN";
+    public static final String WEB_LOGIN_FAIL = "WEB_LOGIN_FAIL";
+    public static final String WEB_LOGOUT = "WEB_LOGOUT";
+    public static final String WEB_TOKEN_CREATE = "WEB_TOKEN_CREATE";
+    public static final String WEB_TOKEN_RESET = "WEB_TOKEN_RESET";
+    public static final String WEB_EXEC = "WEB_EXEC";
+    public static final String GADMIN_ITEM_GIVE = "GADMIN_ITEM_GIVE";
 
     private AuditLog() {}
 

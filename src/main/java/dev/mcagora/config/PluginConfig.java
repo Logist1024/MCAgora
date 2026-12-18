@@ -34,11 +34,19 @@ public record PluginConfig(
         int dropsEliteMax,
         List<String> dropsEliteTypes,
         int dropsMaxDistanceBlocks,
+        WebConfig web,
         long fundWarnThresholdCents,
         boolean backupEnabled,
         LocalTime backupTime,
         int backupKeep,
         Path dbFile) {
+
+    /** web 节配置（§11.4/§11.6）。 */
+    public record WebConfig(boolean enabled, String bind, int port, long tokenDays,
+                            long sessionHours, int maxFailures, long windowMinutes,
+                            long lockMinutes, boolean trustProxy, boolean allowPlainHttp,
+                            int maxBodyBytes, boolean tlsEnabled, String tlsKeystore,
+                            String tlsPassword, java.util.Map<String, String> modules) {}
 
     public static PluginConfig load(JavaPlugin plugin) {
         FileConfiguration c = plugin.getConfig();
@@ -131,6 +139,30 @@ public record PluginConfig(
         }
         int dropRange = c.getInt("drops.max-distance", 16);
 
+        // web 节（§11.4/§11.6，Phase 4）
+        java.util.Map<String, String> modules = new java.util.LinkedHashMap<>();
+        if (c.isConfigurationSection("web.modules")) {
+            for (String k : c.getConfigurationSection("web.modules").getKeys(false)) {
+                modules.put(k, c.getString("web.modules." + k, "readwrite"));
+            }
+        }
+        WebConfig web = new WebConfig(
+                c.getBoolean("web.enabled", true),
+                c.getString("web.bind", "127.0.0.1"),
+                c.getInt("web.port", 8080),
+                c.getLong("web.token-days", 7L),
+                c.getLong("web.session-hours", 24L),
+                c.getInt("web.max-failures", 5),
+                c.getLong("web.window-minutes", 10L),
+                c.getLong("web.lock-minutes", 15L),
+                c.getBoolean("web.trust-proxy", false),
+                c.getBoolean("web.allow-plain-http", false),
+                c.getInt("web.max-body-bytes", 65536),
+                c.getBoolean("web.tls.enabled", false),
+                c.getString("web.tls.keystore", ""),
+                c.getString("web.tls.password", ""),
+                modules);
+
         boolean backupEnabled = c.getBoolean("backup.enabled", true);
         LocalTime backupTime;
         try {
@@ -143,7 +175,7 @@ public record PluginConfig(
         Path dbFile = plugin.getDataFolder().toPath().resolve(c.getString("storage.file", "mcagora.db"));
         return new PluginConfig(tz, rate, starting, mat, cmd, name, lore, rules, land, market,
                 dropsEnabled, normalMin, normalMax, eliteMin, eliteMax, eliteTypes, dropRange,
-                threshold, backupEnabled, backupTime, keep, dbFile);
+                web, threshold, backupEnabled, backupTime, keep, dbFile);
     }
 
     public boolean validateName(String name) {

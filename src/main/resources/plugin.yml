@@ -1,8 +1,8 @@
 name: McAgora
 main: dev.mcagora.McAgoraPlugin
-version: 0.3.0
+version: 0.4.0
 api-version: '26.1'
-description: Guild + currency + territory + market (Phase 3)
+description: Special items + web console (Phase 4)
 authors: [mcagora]
 
 commands:
@@ -32,6 +32,10 @@ commands:
     description: 离线邮箱：查看与领取物品
     usage: /mail | /mail claim <编号> | /mail claim all
     permission: mcagora.mail
+  web:
+    description: 网页控制台令牌：生成（明文只显示一次）与重置
+    usage: /web token | /web reset
+    permission: mcagora.web
   checkin:
     description: 每日签到（连签第 7 天 100 金币）
     usage: /checkin
@@ -41,8 +45,8 @@ commands:
     usage: /tasks
     permission: mcagora.daily
   gadmin:
-    description: 管理员公会/领地命令
-    usage: /gadmin <create|dissolve|transfer|info|list|reload|landinfo|landrelease|landlist>
+    description: 管理员公会/领地/物品命令
+    usage: /gadmin <create|dissolve|transfer|info|list|reload|landinfo|landrelease|landlist|giveitem>
     permission: guilds.admin
 
 permissions:
@@ -66,6 +70,9 @@ permissions:
     default: true
   mcagora.daily:
     description: 签到与每日任务
+    default: true
+  mcagora.web:
+    description: 生成/重置网页控制台令牌
     default: true
   guilds.admin:
     description: 管理员公会管理命令（§3.10）

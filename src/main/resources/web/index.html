@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>McAgora 网页控制台</title>
+<style>
+:root{--bg:#111418;--card:#1b2027;--line:#2a3039;--gold:#f0b429;--txt:#e8e6e3;--dim:#9aa4af}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--txt);font:15px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;padding:12px;max-width:1100px;margin:0 auto}
+h1{font-size:20px;color:var(--gold);margin:8px 0}
+h2{font-size:16px;margin:14px 0 8px;color:var(--gold)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+input,select,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:#141920;color:var(--txt)}
+button{background:#23303f;cursor:pointer}
+button.gold{background:var(--gold);color:#111;font-weight:700;border:0}
+button.danger{background:#7a2e2e;border:0;color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}
+.map{display:grid;grid-template-columns:repeat(31,1fr);gap:1px;margin-top:8px}
+.cell{aspect-ratio:1;border-radius:2px;background:#22303c;cursor:pointer;min-width:8px}
+.cell.free{background:#1f4029}.cell.own{background:#1f4d78}.cell.premium{background:#4d2a78}
+.cell.grace{background:#7a4a1f}.cell.other{background:#333a41}
+.muted{color:var(--dim);font-size:13px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tabs button.active{background:var(--gold);color:#111;font-weight:700}
+.badge{background:#2a3039;border-radius:6px;padding:2px 8px;font-size:12px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#2a3039;padding:10px 16px;border-radius:8px;display:none;max-width:90vw}
+@media (max-width:640px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<h1>McAgora 网页控制台</h1>
+<div id="login" class="card">
+  <p>在游戏内执行 <b>/web token</b> 获取令牌（明文只显示一次），在此登录。</p>
+  <div class="row" style="margin-top:8px">
+    <input id="token" placeholder="粘贴 token" style="flex:1;min-width:220px">
+    <button class="gold" onclick="login()">登录</button>
+  </div>
+  <p id="loginErr" class="muted" style="color:#e07b7b"></p>
+</div>
+
+<div id="app" style="display:none">
+  <div class="card row">
+    <b id="who"></b><span class="badge" id="balance"></span>
+    <button onclick="logout()">退出登录</button>
+    <span class="muted">写操作均需二次确认；涉及背包的操作需游戏内在线。</span>
+  </div>
+  <div class="tabs">
+    <button id="tab-overview" class="active" onclick="show('overview')">总览</button>
+    <button id="tab-guild" onclick="show('guild')">公会管理</button>
+    <button id="tab-land" onclick="show('land')">领地</button>
+    <button id="tab-shop" onclick="show('shop')">商店与市场</button>
+  </div>
+
+  <div id="view-overview"></div>
+  <div id="view-guild" style="display:none"></div>
+  <div id="view-land" style="display:none"></div>
+  <div id="view-shop" style="display:none"></div>
+</div>
+<div id="toast"></div>
+
+<script>
+let csrf = "";
+const api = async (path, opts={}) => {
+  const headers = {"Content-Type":"application/json", ...(opts.headers||{})};
+  if (csrf && (opts.method||"GET") !== "GET") headers["X-CSRF-Token"] = csrf;
+  const r = await fetch(path, {headers, method: opts.method||"GET", body: opts.body?JSON.stringify(opts.body):undefined});
+  const j = await r.json().catch(()=>({ok:false,error:"bad-json"}));
+  if (!r.ok) j.httpStatus = r.status;
+  return j;
+};
+const toast = (m) => { const t=document.getElementById("toast"); t.textContent=m; t.style.display="block"; setTimeout(()=>t.style.display="none", 3200); };
+const money = (c)=>(c/100).toFixed(2);
+
+async function login(){
+  const token = document.getElementById("token").value.trim();
+  const r = await fetch("/api/login", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({token})});
+  const j = await r.json().catch(()=>({ok:false}));
+  if (r.status===429) { document.getElementById("loginErr").textContent="尝试次数过多，已锁定，请稍后再试"; return; }
+  if (!j.ok) { document.getElementById("loginErr").textContent="令牌无效或已过期"; return; }
+  csrf = j.csrf; document.getElementById("loginErr").textContent="";
+  document.getElementById("login").style.display="none";
+  document.getElementById("app").style.display="block";
+  document.getElementById("who").textContent = "你好，" + (j.name||"?");
+  show("overview");
+}
+async function logout(){ await api("/api/logout",{method:"POST"}); location.reload(); }
+
+async function show(v){
+  for (const t of ["overview","guild","land","shop"]) {
+    document.getElementById("view-"+t).style.display = t===v?"block":"none";
+    document.getElementById("tab-"+t).classList.toggle("active", t===v);
+  }
+  if (v==="overview") loadOverview();
+  if (v==="guild") loadGuild();
+  if (v==="land") loadLand();
+  if (v==="shop") loadShop();
+}
+
+/* ---------- 两步确认 ---------- */
+async function twoStep(path, action, body, confirmText){
+  const pv = await api(path+"/preview", {method:"POST", body:{action, ...body}});
+  if (!pv.ok) { toast("预览失败：" + (pv.error||"")); return; }
+  if (!confirm(confirmText || pv.preview || "确认执行 " + action + "？")) return;
+  const ex = await api(path+"/execute", {method:"POST", body:{action, confirmToken: pv.confirmToken, ...body}});
+  toast(ex.ok ? "操作成功" : ("失败：" + (ex.error||"")));
+  show(currentView());
+  return ex;
+}
+
+let currentView = () => "overview";
+let overviewData = null;
+
+async function loadOverview(){
+  currentView = ()=>"overview";
+  const d = await api("/api/overview");
+  if (!d.ok) { toast("读取失败"); return; }
+  overviewData = d;
+  const guild = d.guild ? `<div class="card"><h2>公会与资金</h2>
+    <p>${d.guild.name} [${d.guild.tag}] · 我的职位：${d.guild.role} · 资金池：<b>${money(d.guild.fund)}</b> 金币</p></div>` : "";
+  const lands = (d.lands||[]).map(l=>`<tr><td>(${l.cx},${l.cz})</td><td>${l.tier==="PREMIUM"?"高级":"普通"}</td><td>${l.state}</td><td>${l.paidUntil}</td><td>${l.autoRenew?"自动":"手动"}</td></tr>`).join("");
+  const listings = (d.listings||[]).map(l=>`<tr><td>#${l.id}</td><td>${l.item}</td><td>×${l.qty}</td><td>${money(l.unitPrice)}/件</td>
+    <td><button onclick="cancelListing(${l.id})">取消</button></td></tr>`).join("");
+  document.getElementById("view-overview").innerHTML = `
+    <div class="card"><h2>余额</h2><p style="font-size:24px;color:var(--gold)">${money(d.balance)} 金币</p></div>
+    ${guild}
+    <div class="card"><h2>领地与租约</h2>${d.lands&&d.lands.length?`<table><tr><th>地块</th><th>等级</th><th>状态</th><th>付至</th><th>续费</th></tr>${lands}</table>`:"<p class='muted'>公会暂无领地</p>"}</div>
+    <div class="card"><h2>我的挂单</h2>${d.listings&&d.listings.length?`<table><tr><th>编号</th><th>物品</th><th>数量</th><th>单价</th><th></th></tr>${listings}</table>`:"<p class='muted'>暂无挂单</p>"}</div>`;
+}
+
+async function cancelListing(id){
+  if (!confirm("取消挂单 #"+id+"？物品将经邮箱退还。")) return;
+  const ex = await twoStep("/api/market", "cancel", {id:String(id)});
+  if (ex && ex.ok) toast("已取消，物品经邮箱退还");
+}
+
+/* ---------- 公会 ---------- */
+async function loadGuild(){
+  currentView = ()=>"guild";
+  const d = await api("/api/overview");
+  const g = d.guild;
+  if (!g) { document.getElementById("view-guild").innerHTML = "<div class='card'>你还没有公会。</div>"; return; }
+  document.getElementById("view-guild").innerHTML = `
+   <div class="card"><h2>${g.name} [${g.tag}]</h2>
+    <p>资金池：<b>${money(g.fund)}</b> 金币 · 我的职位：${g.role}</p>
+    <div class="row" style="margin-top:10px">
+      <input id="depAmt" placeholder="存入金额，如 50.00" style="width:180px">
+      <button class="gold" onclick="doDeposit()">存入资金池</button>
+    </div>
+    ${g.role==="LEADER"?`
+    <div class="row" style="margin-top:10px">
+      <select id="feeTarget"><option value="officer">干部</option><option value="member">成员</option></select>
+      <input id="feeVal" placeholder="费率 0~0.05" style="width:130px">
+      <button onclick="doFee()">设置抽成</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <input id="kickName" placeholder="成员名" style="width:140px"><button onclick="doKick()">踢出成员</button>
+      <input id="trName" placeholder="新会长" style="width:140px"><button onclick="doTransfer()">转让会长</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <input id="invName" placeholder="邀请对象" style="width:140px"><button onclick="doInvite()">邀请</button>
+      <button class="danger" onclick="doDissolve()">解散公会</button>
+    </div>`:""}
+   </div>
+   <div class="card"><h2>领地（另租高级领地请到领地页）</h2><p class="muted">详见「领地」页签。</p></div>`;
+}
+
+async function doDeposit(){
+  const amt = document.getElementById("depAmt").value.trim();
+  const ex = await twoStep("/api/guild","deposit",{amount:amt}, `确认存入 ${amt} 到公会资金池？存入即属公会、不可提取。`);
+  if (ex && ex.ok) toast("已存入");
+}
+async function doFee(){
+  const t = document.getElementById("feeTarget").value;
+  const permille = Math.round(parseFloat(document.getElementById("feeVal").value||"0")*1000);
+  const ex = await twoStep("/api/guild","fee",{target:t, permille:String(permille)}, `确认设置${t==="officer"?"干部":"成员"}抽成 ${(permille/1000).toFixed(3)}？`);
+  if (ex && ex.ok) toast("费率已更新");
+}
+async function doKick(){ const n=document.getElementById("kickName").value.trim(); const ex=await twoStep("/api/guild","kick",{player:n},`确认踢出 ${n}？`); if(ex&&ex.ok) toast("已踢出"); }
+async function doTransfer(){ const n=document.getElementById("trName").value.trim(); const ex=await twoStep("/api/guild","transfer",{player:n},`确认转让会长给 ${n}？`); if(ex&&ex.ok) toast("已转让"); }
+async function doInvite(){ const n=document.getElementById("invName").value.trim(); const ex=await twoStep("/api/guild","invite",{player:n},`确认邀请 ${n}？`); if(ex&&ex.ok) toast("已发出邀请"); }
+async function doDissolve(){ if (!confirm("解散公会是不可逆操作！资金池将退还会长，领地将收回并清空容器。继续？")) return; const ex=await twoStep("/api/guild","dissolve",{},"再次确认：解散公会？"); if(ex&&ex.ok) toast("公会已解散"); }
+
+/* ---------- 领地 ---------- */
+let landData = null;
+async function loadLand(){
+  currentView = ()=>"land";
+  const d = await api("/api/land");
+  if (!d.ok) { toast("读取失败"); return; }
+  landData = d;
+  const half = d.grid/2;
+  const cellOf = (cx,cz) => (landData.plots||[]).find(p=>p.cx===cx&&p.cz===cz);
+  let cells = "";
+  const win = 31;
+  for (let z=Math.max(0,half-win/2); z<Math.min(d.grid, half+win/2); z++)
+    for (let x=Math.max(0,half-win/2); x<Math.min(d.grid, half+win/2); x++){
+      const p = cellOf(x,z);
+      let cls = p ? (p.mine ? (p.tier==="PREMIUM"?"premium":"own") : (p.state==="GRACE"?"grace":"other")) : "free";
+      cells += `<div class="cell ${cls}" title="(${x},${z}) ${p?p.tag+" · "+p.state:"空置"}" onclick="pickPlot(${x},${z})"></div>`;
+    }
+  document.getElementById("view-land").innerHTML = `
+   <div class="card"><h2>领地地图（中部 31×31，颜色：绿=空置 蓝=自家 紫=自家高级 橙=宽限 灰=他公会）</h2>
+   <div class="map">${cells}</div>
+   <p class="muted">点击任意格子进行租地操作。</p></div>
+   <div class="card" id="plotPanel"><p class="muted">选中一个地块…</p></div>`;
+}
+function pickPlot(cx,cz){
+  const p = (landData.plots||[]).find(p=>p.cx===cx&&p.cz===cz);
+  const panel = document.getElementById("plotPanel");
+  if (p) {
+    panel.innerHTML = `<h2>(${cx},${cz}) ${p.tag}</h2><p>等级：${p.tier==="PREMIUM"?"高级":"普通"} · 状态：${p.state}</p>
+     <div class="row"><button onclick="landRenew(${cx},${cz})">续租 7 天</button>
+     <button onclick="landAuto(${cx},${cz},${p.state==="ACTIVE"&&!p.autoRenew})">切换自动续费</button></div>`;
+  } else {
+    panel.innerHTML = `<h2>(${cx},${cz}) 空置地块</h2>
+     <div class="row">
+      <select id="rentTier"><option value="normal">普通（20/天）</option><option value="premium">高级（60/天）</option></select>
+      <select id="rentDays"><option>1</option><option>7</option><option>14</option><option>30</option></select>
+      <button class="gold" onclick="landRent(${cx},${cz})">租下（会长/干部）</button></div>`;
+  }
+}
+async function landRent(cx,cz){
+  const premium = document.getElementById("rentTier").value==="premium";
+  const days = parseInt(document.getElementById("rentDays").value);
+  const ex = await twoStep("/api/land","rent",{cx:String(cx),cz:String(cz),days:String(days),premium}, `确认以${premium?"高级":"普通"}等级租下 (${cx},${cz}) ${days} 天？`);
+  if (ex && ex.ok) { toast("租地成功"); loadLand(); }
+}
+async function landRenew(cx,cz){
+  const ex = await twoStep("/api/land","renew",{cx:String(cx),cz:String(cz),days:"7"}, `确认续租 (${cx},${cz}) 7 天？`);
+  if (ex && ex.ok) { toast("续租成功"); loadLand(); }
+}
+async function landAuto(cx,cz,on){
+  const ex = await twoStep("/api/land","auto",{cx:String(cx),cz:String(cz),on:on?"on":"off"});
+  if (ex && ex.ok) { toast("已更新自动续费"); loadLand(); }
+}
+
+/* ---------- 商店与市场 ---------- */
+let shopData = null;
+async function loadShop(){
+  currentView = ()=>"shop";
+  const s = await api("/api/shop");
+  const m = await api("/api/market");
+  if (!s.ok) { toast("读取失败"); return; }
+  shopData = s;
+  const items = (s.items||[]).filter(i=>i.sellable).map(i=>`<tr><td>${i.name}</td><td>${money(i.buy)}</td><td>${money(i.sell)}</td>
+    <td><button onclick="shopBuy('${i.material}')">买 1</button><button onclick="shopBuy('${i.material}',16)">买 16</button></td></tr>`).join("");
+  const specials = (s.specials||[]).map(i=>`<tr><td>${i.name}</td><td>${i.category==="FUNCTION"?"功能":i.category==="CONSUMABLE"?"消耗":"收藏"+(i.limited?"(限量"+i.limited+")":"")}</td>
+    <td>${money(i.price)}</td><td><button onclick="specialBuy('${i.id}')">购买</button></td></tr>`).join("");
+  const listings = (m.listings||[]).map(l=>`<tr><td>#${l.id}</td><td>${l.item}</td><td>×${l.qty}</td><td>${money(l.total)}</td><td>${l.seller}</td>
+    <td><button onclick="marketBuy(${l.id})">购买</button></td></tr>`).join("");
+  document.getElementById("view-shop").innerHTML = `
+   <div class="card"><h2>系统商店（收购价 = 买价 × 60%）</h2>
+    <table><tr><th>物品</th><th>买价</th><th>卖价</th><th></th></tr>${items}</table>
+    <p class="muted">出售请到游戏内 /shop sell。</p></div>
+   <div class="card"><h2>特殊物品</h2><table><tr><th>物品</th><th>类别</th><th>价格</th><th></th></tr>${specials}</table></div>
+   <div class="card"><h2>玩家市场（购买需游戏内在线）</h2>
+    ${m.listings&&m.listings.length?`<table><tr><th>编号</th><th>物品</th><th>数量</th><th>总价</th><th>卖家</th><th></th></tr>${listings}</table>`:"<p class='muted'>暂无挂单</p>"}</div>`;
+}
+async function shopBuy(mat, qty=1){
+  if (!confirm(`确认购买 ${mat} ×${qty}？`)) return;
+  const ex = await twoStep("/api/shop","buy",{item:mat, qty:String(qty)}, `确认购买 ${mat} ×${qty}？`);
+  if (ex && ex.ok) toast("已购买，物品已发放");
+}
+async function specialBuy(id){
+  if (!confirm("确认购买特殊物品 "+id+"？限量品售完即止。")) return;
+  const ex = await twoStep("/api/shop","buy",{item:id, qty:"1"}, "确认购买该特殊物品？");
+  if (ex && ex.ok) toast("已购买");
+}
+async function marketBuy(id){
+  if (!confirm("确认购买挂单 #"+id+"？总价以挂单为准。")) return;
+  const ex = await twoStep("/api/market","buy",{id:String(id)}, "确认购买？");
+  if (ex && ex.ok) toast("购买成功，物品已发放");
+}
+</script>
+</body>
+</html>

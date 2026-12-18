@@ -210,6 +210,25 @@ public final class Schema {
             )
             """
         });
+        // v4：Phase 4 特殊物品限量 + 网页 token（§6/§7/§11.4）。
+        // web_tokens 只存 SHA-256 哈希，明文永不落库（§11.4）。
+        MIGRATIONS.put(4, new String[]{
+            """
+            CREATE TABLE special_stock(
+              item_id TEXT PRIMARY KEY,
+              sold INTEGER NOT NULL DEFAULT 0 CHECK(sold >= 0)
+            )
+            """,
+            """
+            CREATE TABLE web_tokens(
+              uuid TEXT PRIMARY KEY,
+              token_hash TEXT NOT NULL,
+              created_at INTEGER NOT NULL,
+              expires_at INTEGER NOT NULL,
+              revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1))
+            )
+            """
+        });
     }
 
     private Schema() {}

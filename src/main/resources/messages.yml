@@ -217,3 +217,22 @@ daily:
 
 tasks:
   gui-title: "&8每日任务"
+
+special:
+  unknown-item: "&c没有这件特殊物品：%item%"
+  sold-out: "&c%item% 已售罄（全服限量）。"
+  buy-ok: "&a已购得 %item% ×%qty%，支付 &e%amount%&a，物品已放入背包（满则进邮箱）。"
+  cooldown: "&c该物品冷却中，还需 &e%cooldown% &c秒。"
+  use-tp: "&a已传送回出生点。"
+  use-buff: "&a已获得 %effect% &e%duration% 分钟&a。"
+  use-xp: "&a获得 &e%amount% &a点经验。"
+  use-heal: "&a生命已回满，并获得伤害吸收。"
+  give-usage: "&c用法：/gadmin giveitem <玩家> <物品id> [数量]"
+  give-done: "&a已将 &e%item% ×%qty% &a发放给 &e%player%&a（限量品已扣减额度）。"
+
+web:
+  usage: "&c用法：/web token（生成令牌，明文只显示一次）| /web reset（重置失效）"
+  token-created: "&a你的网页登录令牌：&f&l%token%"
+  token-once: "&c令牌明文仅此一次显示，请立即保存（%days% 天内有效）；丢失可用 /web reset 重置。"
+  token-reset: "&a旧令牌已失效，网页会话已全部注销。"
+  no-token: "&7你还没有生成过令牌。"

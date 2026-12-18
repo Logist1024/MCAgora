@@ -438,6 +438,11 @@ public final class LandService {
         return out;
     }
 
+    /** 全部租约快照（网页地图用；只读）。 */
+    public List<LeaseView> leasesOfAll() {
+        return List.copyOf(byPlot.values());
+    }
+
     /** 公会日租金总额（分）：动态预警线 = warnMultiplierDays × 此值（决策 D-009）。 */
     public long dailyRentOfGuild(int guildId) {
         LandRules r = rules.get();

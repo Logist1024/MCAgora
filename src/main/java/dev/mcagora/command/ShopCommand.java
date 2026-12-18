@@ -79,8 +79,27 @@ public final class ShopCommand implements TabExecutor {
 
     // ---------- 购买 ----------
 
-    /** 购买入口（命令与 GUI 共用）。 */
+    /** 购买入口（命令与 GUI 共用）；特殊物品按 id 优先匹配（限量事务内扣减）。 */
     public void buyDirect(Player player, String matName, int qty) {
+        // 特殊物品（§6）：按目录 id 匹配
+        var special = plugin.specialCatalog().entry(matName.toLowerCase(java.util.Locale.ROOT));
+        if (special != null) {
+            long now = System.currentTimeMillis();
+            var uuid = player.getUniqueId();
+            plugin.specials().buy(uuid, special.id(), qty, now)
+                    .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
+                        if (t != null || r == null || !r.ok) {
+                            if (r != null && !r.ok) plugin.messages().sendFail(player, r);
+                            else plugin.messages().send(player, "error.internal");
+                            if (t != null) plugin.getLogger().warning("[special-buy] " + t);
+                            return;
+                        }
+                        plugin.messages().send(player, "special.buy-ok", special.name(),
+                                qty, Money.format(r.value.costCents()));
+                        dev.mcagora.market.DeliveryFlow.pump(plugin);
+                    }));
+            return;
+        }
         ShopCatalog.Entry entry = resolveEntry(player, matName);
         if (entry == null) return;
         long cost = entry.buyCents() * qty;

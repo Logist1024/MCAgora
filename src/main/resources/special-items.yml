@@ -1,0 +1,111 @@
+# McAgora 特殊物品目录（§6/§8.9，配置驱动；D-021/D-022）
+# category: FUNCTION(功能向 500~2000, 耐久道具右键使用带冷却) | CONSUMABLE(消耗向 50~300/个, 一次性) | COLLECTION(收藏向 1000~5000, 可全服限量)
+# limited: 0 = 不限量；>0 = 全服限量（事务内扣减，并发不超卖；管理员发放同样扣额度）
+# effect: TELEPORT_HOME | NIGHT_VISION | SLOW_FALL | XP_BURST | FULL_HEAL | LUCKY_BUFF | NONE
+
+items:
+  # ---------- 功能向（耐久道具，右键使用，带冷却） ----------
+  teleport-scroll:
+    name: "&d回城卷轴"
+    category: FUNCTION
+    material: PAPER
+    model-data: 20261001
+    price: 600.00
+    limited: 0
+    cooldown-seconds: 60
+    effect: TELEPORT_HOME
+    lore:
+      - "&7右键使用：传送回当前世界的出生点"
+      - "&8冷却 %cooldowns% 秒"
+  night-vision-crystal:
+    name: "&b夜视水晶"
+    category: FUNCTION
+    material: AMETHYST_SHARD
+    model-data: 20261002
+    price: 500.00
+    limited: 0
+    cooldown-seconds: 30
+    effect: NIGHT_VISION
+    lore:
+      - "&7右键使用：获得夜视 5 分钟"
+      - "&8冷却 %cooldowns% 秒"
+  slow-fall-wing:
+    name: "&f缓降羽翼"
+    category: FUNCTION
+    material: FEATHER
+    model-data: 20261003
+    price: 1000.00
+    limited: 0
+    cooldown-seconds: 120
+    effect: SLOW_FALL
+    lore:
+      - "&7右键使用：缓降 60 秒"
+      - "&8冷却 %cooldowns% 秒"
+  # ---------- 消耗向（一次性） ----------
+  xp-scroll:
+    name: "&a经验卷轴"
+    category: CONSUMABLE
+    material: BOOK
+    model-data: 20261004
+    price: 120.00
+    limited: 0
+    effect: XP_BURST
+    lore:
+      - "&7右键使用：获得 300 点经验"
+      - "&8一次性消耗"
+  heal-potion:
+    name: "&c治疗圣水"
+    category: CONSUMABLE
+    material: HONEY_BOTTLE
+    model-data: 20261005
+    price: 80.00
+    limited: 0
+    effect: FULL_HEAL
+    lore:
+      - "&7右键使用：回满生命并获得伤害吸收"
+      - "&8一次性消耗"
+  lucky-coin:
+    name: "&e命运硬币"
+    category: CONSUMABLE
+    material: SUNFLOWER
+    model-data: 20261006
+    price: 150.00
+    limited: 0
+    effect: LUCKY_BUFF
+    lore:
+      - "&7右键使用：随机增益 5 分钟"
+      - "&8一次性消耗"
+  # ---------- 收藏展示向（限量） ----------
+  dragon-egg-replica:
+    name: "&5龙蛋雕像"
+    category: COLLECTION
+    material: DRAGON_EGG
+    model-data: 20261007
+    price: 5000.00
+    limited: 3
+    effect: NONE
+    lore:
+      - "&7全服限量 &c3 &7件"
+      - "&8稀有收藏品，可展示炫耀"
+  golden-crown:
+    name: "&6鎏金王冠"
+    category: COLLECTION
+    material: GOLD_BLOCK
+    model-data: 20261008
+    price: 3000.00
+    limited: 10
+    effect: NONE
+    lore:
+      - "&7全服限量 &c10 &7件"
+      - "&8身份的象征"
+  star-fragment:
+    name: "&b星辰碎片"
+    category: COLLECTION
+    material: NETHER_STAR
+    model-data: 20261009
+    price: 1500.00
+    limited: 30
+    effect: NONE
+    lore:
+      - "&7全服限量 &c30 &7件"
+      - "&8来自陨星的馈赠"

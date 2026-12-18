@@ -45,6 +45,8 @@ public final class GAdminCommand implements TabExecutor {
             case "landinfo" -> landInfo(sender, args);
             case "landrelease" -> landRelease(sender, args);
             case "landlist" -> landList(sender, args);
+            // Phase 4 特殊物品发放（活动奖励；限量品同样扣额度并审计）
+            case "giveitem" -> giveItem(sender, args);
             default -> usage(sender);
         }
         return true;
@@ -309,12 +311,54 @@ public final class GAdminCommand implements TabExecutor {
         }
     }
 
+    /** /gadmin giveitem <玩家> <物品id> [数量]：特殊物品活动奖励发放。 */
+    private void giveItem(CommandSender sender, String[] args) {
+        if (args.length < 3) {
+            plugin.messages().send(sender, "special.give-usage");
+            return;
+        }
+        var target = plugin.resolveKnownPlayer(args[1]);
+        if (target == null) {
+            plugin.messages().send(sender, "guild.target-unknown");
+            return;
+        }
+        int qty = 1;
+        if (args.length >= 4) {
+            try {
+                qty = Math.max(1, Integer.parseInt(args[3]));
+            } catch (NumberFormatException e) {
+                plugin.messages().send(sender, "special.give-usage");
+                return;
+            }
+        }
+        final int qtyF = qty;
+        plugin.specials().giveAdmin(target.uuid(), args[2].toLowerCase(Locale.ROOT), qtyF,
+                        actor(sender), System.currentTimeMillis())
+                .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
+                    if (t != null || r == null || !r.ok) {
+                        if (r != null && !r.ok) plugin.messages().sendFail(sender, r);
+                        else plugin.messages().send(sender, "error.internal");
+                        if (t != null) plugin.getLogger().warning("[gadmin-giveitem] " + t);
+                        return;
+                    }
+                    plugin.messages().send(sender, "special.give-done", args[1],
+                            plugin.specialCatalog().entry(args[2].toLowerCase(Locale.ROOT)) == null
+                                    ? args[2] : args[2], qtyF);
+                    dev.mcagora.market.DeliveryFlow.pump(plugin);
+                }));
+    }
+
     @Override
     public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
         if (args.length == 1) {
             return List.of("create", "dissolve", "transfer", "info", "list", "reload",
-                            "landinfo", "landrelease", "landlist").stream()
+                            "landinfo", "landrelease", "landlist", "giveitem").stream()
                     .filter(s -> s.startsWith(args[0].toLowerCase())).toList();
+        }
+        if (args.length == 3 && args[0].equalsIgnoreCase("giveitem")) {
+            return plugin.specialCatalog().all().stream()
+                    .map(dev.mcagora.special.SpecialCatalog.Entry::id)
+                    .filter(s -> s.startsWith(args[2].toLowerCase())).toList();
         }
         if (args.length == 2 && List.of("dissolve", "transfer", "info", "landlist")
                 .contains(args[0].toLowerCase())) {
