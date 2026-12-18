@@ -9,6 +9,8 @@ import org.bukkit.scheduler.BukkitTask;
 import java.sql.PreparedStatement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -21,6 +23,7 @@ public final class ScheduledTasks {
     private final McAgoraPlugin plugin;
     private BukkitTask minuteTask;
     private BukkitTask seenTask;
+    private BukkitTask halfMinuteTask;
     private volatile String lastBackupDay = "";
 
     public ScheduledTasks(McAgoraPlugin plugin) {
@@ -30,11 +33,14 @@ public final class ScheduledTasks {
     public void start() {
         minuteTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickMinute, 20L * 30, 20L * 60);
         seenTask = Bukkit.getScheduler().runTaskTimer(plugin, this::touchSeen, 20L * 120, 20L * 300);
+        halfMinuteTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickHalfMinute,
+                20L * 30, 20L * 30);
     }
 
     public void stop() {
         if (minuteTask != null) minuteTask.cancel();
         if (seenTask != null) seenTask.cancel();
+        if (halfMinuteTask != null) halfMinuteTask.cancel();
     }
 
     private void tickMinute() {
@@ -42,7 +48,41 @@ public final class ScheduledTasks {
         plugin.fundWarn().evaluate(now);
         plugin.fundWarn().autoTransferCheck(now);
         landSettle(now);
+        marketSweep(now);
+        onlineTick(now);
         maybeBackup(now);
+    }
+
+    /** 任务进度缓冲落库 + 投递泵送（每 30 秒）。 */
+    private void tickHalfMinute() {
+        plugin.taskProgress().flush();
+        dev.mcagora.market.DeliveryFlow.pump(plugin);
+    }
+
+    /** 市场清扫（§8.5/§4.6）：过期下架退还、托管回填邮箱、投递兜底。 */
+    private void marketSweep(long now) {
+        plugin.market().sweepExpired(now).whenComplete((n, t) -> plugin.scheduler().sync(() -> {
+            if (t != null) {
+                plugin.getLogger().warning("[market-sweep] " + t);
+                return;
+            }
+            if (n > 0) {
+                plugin.getLogger().info("[market] 过期下架 " + n + " 单");
+                dev.mcagora.market.DeliveryFlow.pump(plugin);
+            }
+        }));
+        plugin.delivery().escrowSweep(now);
+        dev.mcagora.market.DeliveryFlow.pump(plugin);
+    }
+
+    /** 在线时长落库 + 在线奖励（§8.6，每分钟 60 秒粒度）。 */
+    private void onlineTick(long now) {
+        List<UUID> online = new ArrayList<>();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            online.add(p.getUniqueId());
+        }
+        if (online.isEmpty()) return;
+        plugin.daily().onlineTick(online, 60, now);
     }
 
     /**

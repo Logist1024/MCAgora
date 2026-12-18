@@ -1,8 +1,8 @@
 name: McAgora
 main: dev.mcagora.McAgoraPlugin
-version: 0.2.0
+version: 0.3.0
 api-version: '26.1'
-description: Guild + currency + territory (Phase 2)
+description: Guild + currency + territory + market (Phase 3)
 authors: [mcagora]
 
 commands:
@@ -20,6 +20,26 @@ commands:
     description: 领地租赁：地图选地、租地、续租、自动续费、传送
     usage: /land [map|rent|info|renew|auto|tp]（详见 /land 不带参数的帮助）
     permission: mcagora.land
+  shop:
+    description: 系统商店：浏览购买、出售物品（60% 价差）
+    usage: /shop | /shop buy <物品> [数量] | /shop sell <物品|hand> [数量]
+    permission: mcagora.shop
+  market:
+    description: 玩家市场：浏览、上架、购买、取消挂单
+    usage: /market | /market sell <单价> [数量] | /market buy <编号> | /market cancel <编号> | /market mine
+    permission: mcagora.market
+  mail:
+    description: 离线邮箱：查看与领取物品
+    usage: /mail | /mail claim <编号> | /mail claim all
+    permission: mcagora.mail
+  checkin:
+    description: 每日签到（连签第 7 天 100 金币）
+    usage: /checkin
+    permission: mcagora.daily
+  tasks:
+    description: 每日任务与在线奖励
+    usage: /tasks
+    permission: mcagora.daily
   gadmin:
     description: 管理员公会/领地命令
     usage: /gadmin <create|dissolve|transfer|info|list|reload|landinfo|landrelease|landlist>
@@ -34,6 +54,18 @@ permissions:
     default: true
   mcagora.land:
     description: 使用领地玩法命令（§5）
+    default: true
+  mcagora.shop:
+    description: 使用系统商店
+    default: true
+  mcagora.market:
+    description: 使用玩家市场
+    default: true
+  mcagora.mail:
+    description: 使用离线邮箱
+    default: true
+  mcagora.daily:
+    description: 签到与每日任务
     default: true
   guilds.admin:
     description: 管理员公会管理命令（§3.10）

@@ -3,10 +3,14 @@ package dev.mcagora;
 import dev.mcagora.backup.BackupService;
 import dev.mcagora.cache.DataCache;
 import dev.mcagora.command.BalanceCommand;
+import dev.mcagora.command.DailyCommand;
 import dev.mcagora.command.GAdminCommand;
 import dev.mcagora.command.GuildCommand;
 import dev.mcagora.command.LandCommand;
+import dev.mcagora.command.MailCommand;
+import dev.mcagora.command.MarketCommand;
 import dev.mcagora.command.Prompts;
+import dev.mcagora.command.ShopCommand;
 import dev.mcagora.config.Messages;
 import dev.mcagora.config.PluginConfig;
 import dev.mcagora.db.Database;
@@ -18,29 +22,47 @@ import dev.mcagora.guild.GuildService;
 import dev.mcagora.gui.GuildGuiListener;
 import dev.mcagora.gui.GuildPanel;
 import dev.mcagora.gui.LandMapPanel;
+import dev.mcagora.gui.MailGui;
+import dev.mcagora.gui.MarketGui;
 import dev.mcagora.gui.MenuListener;
+import dev.mcagora.gui.ShopGui;
+import dev.mcagora.gui.TasksGui;
 import dev.mcagora.land.LandReleaseFlow;
 import dev.mcagora.land.LandService;
 import dev.mcagora.land.LandWorld;
+import dev.mcagora.listener.CombatDropListener;
 import dev.mcagora.listener.PlayerListener;
+import dev.mcagora.listener.TaskProgressListener;
+import dev.mcagora.market.DeliveryFlow;
+import dev.mcagora.market.DeliveryService;
+import dev.mcagora.market.ItemCodec;
+import dev.mcagora.market.MarketService;
+import dev.mcagora.market.RealFundPool;
+import dev.mcagora.shop.ShopCatalog;
+import dev.mcagora.task.DailyService;
 import dev.mcagora.task.FundWarnService;
 import dev.mcagora.task.ScheduledTasks;
+import dev.mcagora.task.TaskService;
 import dev.mcagora.util.Result;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 /**
- * McAgora — 公会 + 货币基座（Phase 1）+ 领地（Phase 2）。
- * 装配顺序：配置 → SQLite(WAL) → Schema 迁移 → 缓存全量加载（公会/领地）
- * → 领地世界创建 + 启动对账/日结补跑 → 命令/监听/任务。
+ * McAgora — 公会 + 货币基座（P1）+ 领地（P2）+ 商店/市场/任务/邮箱（P3）。
+ * 装配顺序：配置 → SQLite(WAL) → Schema 迁移 → 缓存全量加载（公会/领地/市场）
+ * → 领地世界 + 启动对账（租约释放/未投递物品/日结补跑）→ 命令/监听/任务。
  */
 public final class McAgoraPlugin extends JavaPlugin {
 
@@ -53,14 +75,28 @@ public final class McAgoraPlugin extends JavaPlugin {
     private GuildService guilds;
     private LandService land;
     private World landWorld;
+    private DeliveryService delivery;
+    private MarketService market;
+    private TaskService taskService;
+    private DailyService daily;
+    private volatile ShopCatalog shopCatalog;
     private CoinItem coinItem;
     private Prompts prompts;
     private GuildCommand guildCommand;
     private BalanceCommand balanceCommand;
     private GAdminCommand gadminCommand;
     private LandCommand landCommand;
+    private ShopCommand shopCommand;
+    private MarketCommand marketCommand;
+    private MailCommand mailCommand;
+    private DailyCommand dailyCommand;
     private GuildPanel gui;
     private LandMapPanel landMap;
+    private ShopGui shopGui;
+    private MarketGui marketGui;
+    private MailGui mailGui;
+    private TasksGui tasksGui;
+    private TaskProgressListener taskProgress;
     private BackupService backup;
     private FundWarnService fundWarn;
     private ScheduledTasks tasks;
@@ -158,22 +194,59 @@ public final class McAgoraPlugin extends JavaPlugin {
         coinItem = new CoinItem(this, () -> config);
         gui = new GuildPanel(this);
         landMap = new LandMapPanel(this);
+        shopGui = new ShopGui(this);
+        marketGui = new MarketGui(this);
+        mailGui = new MailGui(this);
+        tasksGui = new TasksGui(this);
         backup = new BackupService(this);
         fundWarn = new FundWarnService(this);
+
+        // Phase 3 服务
+        delivery = new DeliveryService(db, queue, () -> config.market());
+        RealFundPool fundPool = new RealFundPool();
+        market = new MarketService(db, queue, cache, () -> config.market(), fundPool,
+                (conn, buyer, seller, now) -> TaskService.progressTrade(conn, buyer, seller,
+                        now, config.market(), config.timezone()));
+        taskService = new TaskService(db, queue, () -> config.market(),
+                () -> config.timezone(), cache);
+        daily = new DailyService(db, queue, () -> config.market(), () -> config.timezone(), cache);
+        try {
+            market.loadCacheNow();
+        } catch (Exception e) {
+            getLogger().severe("市场缓存加载失败: " + e);
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+        shopCatalog = loadShopCatalog();
 
         guildCommand = new GuildCommand(this);
         balanceCommand = new BalanceCommand(this);
         gadminCommand = new GAdminCommand(this);
         landCommand = new LandCommand(this);
+        shopCommand = new ShopCommand(this, () -> shopCatalog);
+        marketCommand = new MarketCommand(this);
+        mailCommand = new MailCommand(this);
+        dailyCommand = new DailyCommand(this);
         register("balance", balanceCommand);
         register("guild", guildCommand);
         register("gadmin", gadminCommand);
         register("land", landCommand);
+        register("shop", shopCommand);
+        register("market", marketCommand);
+        register("mail", mailCommand);
+        register("checkin", dailyCommand);
+        register("tasks", dailyCommand);
 
         getServer().getPluginManager().registerEvents(new GuildGuiListener(this), this);
         getServer().getPluginManager().registerEvents(new MenuListener(this), this);
         getServer().getPluginManager().registerEvents(new dev.mcagora.land.LandListener(this), this);
+        taskProgress = new TaskProgressListener(this);
+        getServer().getPluginManager().registerEvents(taskProgress, this);
+        getServer().getPluginManager().registerEvents(new CombatDropListener(this), this);
         getServer().getPluginManager().registerEvents(new PlayerListener(this), this);
+
+        // 发货统一模式：启动对账未投递记录（§任务书 P3）
+        DeliveryFlow.reconcileOnBoot(this);
 
         tasks = new ScheduledTasks(this);
         tasks.start();
@@ -222,11 +295,49 @@ public final class McAgoraPlugin extends JavaPlugin {
         getLogger().info("McAgora disabled");
     }
 
-    /** /gadmin reload：重读 config.yml 与 messages.yml（数据库内的公会抽成不变）。 */
+    /** /gadmin reload：重读 config.yml、messages.yml 与 shop.yml（数据库内数据不变）。 */
     public void reloadAll() {
         reloadConfig();
         config = PluginConfig.load(this);
         messages.reload();
+        shopCatalog = loadShopCatalog();
+    }
+
+    /** 商店目录加载：数据目录 shop.yml 优先，缺省从 jar 提取（§4.2）。 */
+    private ShopCatalog loadShopCatalog() {
+        File file = new File(getDataFolder(), "shop.yml");
+        if (!file.exists()) {
+            try {
+                saveResource("shop.yml", false);
+            } catch (IllegalArgumentException ignored) {
+                // 已存在时的竞态
+            }
+        }
+        YamlConfiguration yaml;
+        try {
+            yaml = YamlConfiguration.loadConfiguration(file);
+            if (yaml.getConfigurationSection("categories") == null) {
+                try (var reader = new InputStreamReader(
+                        getResource("shop.yml"), StandardCharsets.UTF_8)) {
+                    YamlConfiguration def = new YamlConfiguration();
+                    def.loadFromString(new String(reader.readAllBytes(), StandardCharsets.UTF_8));
+                    yaml = def;
+                }
+            }
+        } catch (Exception e) {
+            getLogger().warning("[shop] shop.yml 解析失败，使用内置默认: " + e);
+            try (var reader = new InputStreamReader(
+                    getResource("shop.yml"), StandardCharsets.UTF_8)) {
+                yaml = new YamlConfiguration();
+                yaml.loadFromString(new String(reader.readAllBytes(), StandardCharsets.UTF_8));
+            } catch (Exception e2) {
+                yaml = new YamlConfiguration();
+            }
+        }
+        ShopCatalog catalog = new ShopCatalog(yaml);
+        getLogger().info("[shop] 目录加载：分类 " + catalog.categories().size()
+                + "，商品 " + catalog.all().size() + " 项");
+        return catalog;
     }
 
     public String formatDate(long epochMillis) {
@@ -253,12 +364,26 @@ public final class McAgoraPlugin extends JavaPlugin {
     public GuildService guilds() { return guilds; }
     public LandService land() { return land; }
     public World landWorld() { return landWorld; }
+    public DeliveryService delivery() { return delivery; }
+    public MarketService market() { return market; }
+    public TaskService tasks() { return taskService; }
+    public DailyService daily() { return daily; }
+    public ShopCatalog shopCatalog() { return shopCatalog; }
     public CoinItem coinItem() { return coinItem; }
     public Prompts prompts() { return prompts; }
     public GuildCommand guildCommand() { return guildCommand; }
     public LandCommand landCommand() { return landCommand; }
+    public ShopCommand shopCommand() { return shopCommand; }
+    public MarketCommand marketCommand() { return marketCommand; }
+    public MailCommand mailCommand() { return mailCommand; }
+    public DailyCommand dailyCommand() { return dailyCommand; }
     public GuildPanel gui() { return gui; }
     public LandMapPanel landMap() { return landMap; }
+    public ShopGui shopGui() { return shopGui; }
+    public MarketGui marketGui() { return marketGui; }
+    public MailGui mailGui() { return mailGui; }
+    public TasksGui tasksGui() { return tasksGui; }
+    public TaskProgressListener taskProgress() { return taskProgress; }
     public BackupService backup() { return backup; }
     public FundWarnService fundWarn() { return fundWarn; }
     public Scheduler scheduler() { return scheduler; }

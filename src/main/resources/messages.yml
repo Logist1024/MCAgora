@@ -171,3 +171,49 @@ land:
   deny-entry: "&c这里是高级领地，仅限会长/干部进入。"
   deny-pearl: "&c末影珍珠落点在高级领地内，传送已取消。"
   deny-lead: "&c不能牵引生物进入高级领地。"
+
+shop:
+  usage: "&c用法：/shop（商店）| /shop buy <物品> [数量] | /shop sell <物品|hand> [数量]"
+  unknown-item: "&c商店不认识该物品：%item%"
+  insufficient: "&c余额不足（需 %amount%，当前 %balance%）。"
+  invalid-qty: "&c数量无效。"
+  not-sellable: "&c%item% 不可出售给商店。"
+  none-to-sell: "&c背包里没有可出售的 %item%（带系统标识的物品不可卖）。"
+  hand-empty: "&c手上没有物品。"
+  buy-ok: "&a已购买 %qty% × %item%，支付 &e%amount%&a，物品已放入背包（满则进邮箱）。"
+  sell-ok: "&a已出售 %qty% × %item%，收入 &e%amount%&a，余额 &e%balance%"
+
+market:
+  usage: "&c用法：/market（浏览）| /market sell <单价> [数量=整组]（手持上架）| /market buy <编号> | /market cancel <编号> | /market mine"
+  hand-empty: "&c手上没有物品（上架需手持物品）。"
+  list-prompt: "&e上架 &6%item% ×%qty%&e：请在聊天栏输入单价（如 &f25.00&e），30 秒内输入。"
+  invalid-price: "&c价格无效（正数，精确到 0.01）。"
+  list-ok: "&a已上架 &6%item% ×%qty%&a，单价 &e%price%&a，总价 &e%total%&a（48 小时未售自动下架）。"
+  list-limit: "&c挂单已达上限（%max% 单/人）。"
+  escrow-block: "&c你有待领取的托管物品，请先 /mail 清空邮箱后再上架。"
+  not-active: "&c该挂单已下架或已售出。"
+  expired: "&c该挂单已过期。"
+  self-buy: "&c不能购买自己的挂单。"
+  no-account: "&c账户不存在。"
+  insufficient: "&c余额不足（需 %amount%）。"
+  not-owner: "&c这不是你的挂单。"
+  buy-ok: "&a已从 &e%seller% &a购得商品，支付 &e%paid%&a，物品已放入背包（满则进邮箱）。"
+  sold-notify: "&a你的挂单已售出，实得 &e%net% &a（税后，已入余额）。"
+  cancel-ok: "&7挂单已取消，物品经邮箱退还。"
+
+mail:
+  usage: "&c用法：/mail（邮箱）| /mail claim <编号> | /mail claim all"
+  not-found: "&c该邮件不存在或已领取。"
+  empty: "&7邮箱是空的。"
+  join-notice: "&e你有 &6%count% &e件邮箱物品待领取：/mail"
+  overflow-notice: "&e背包放不下 %qty% × %item%，已转入邮箱/托管。"
+  claim-ok: "&a已领取 %item% × %qty%"
+  claim-partial: "&a领取了 %given% 件，%left% 件放不下回邮箱。"
+  claim-all-done: "&a已领取 &e%count% &a件邮箱物品。"
+
+daily:
+  checkin-ok: "&a签到成功！获得 &e%reward% &a金币，连签 &e%streak% &a天（第 7 天 100 金币）。"
+  already-checked: "&7今天已经签到过了。"
+
+tasks:
+  gui-title: "&8每日任务"
