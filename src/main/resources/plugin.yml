@@ -1,0 +1,33 @@
+name: McAgora
+main: dev.mcagora.McAgoraPlugin
+version: 0.1.0
+api-version: '26.1'
+description: Guild + currency foundation (Phase 1)
+authors: [mcagora]
+
+commands:
+  balance:
+    description: 查看余额，金币物品与余额互兑
+    usage: /balance [deposit [all|数量] | withdraw <数量>]
+    aliases: [bal]
+    permission: mcagora.balance
+  guild:
+    description: 公会信息、成员管理、资金池存入与公会聊天
+    usage: /guild [info|panel|invite|accept|decline|kick|promote|demote|transfer|leave|deposit|fee|dissolve] 或 /g <消息>
+    aliases: [g]
+    permission: mcagora.guild
+  gadmin:
+    description: 管理员公会命令
+    usage: /gadmin <create|dissolve|transfer|info|list|reload>
+    permission: guilds.admin
+
+permissions:
+  mcagora.balance:
+    description: 使用余额与兑换命令
+    default: true
+  mcagora.guild:
+    description: 使用公会玩法命令
+    default: true
+  guilds.admin:
+    description: 管理员公会管理命令（§3.10）
+    default: op

@@ -1,0 +1,8 @@
+target/
+*.class
+spike/phase0-smoke/target/
+dependency-reduced-pom.xml
+*.log
+*.db
+*.db-wal
+*.db-shm

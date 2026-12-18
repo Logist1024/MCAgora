@@ -1,0 +1,46 @@
+# McAgora 配置（数值默认值对照设计文档 §8；运行期可用 /gadmin reload 重载）
+# 注意：抽成费率等已写入数据库的公会数据不受 reload 影响，reload 只影响默认值/开关/阈值。
+
+timezone: Asia/Shanghai        # 每日任务（预警公告去重/备份）所用时区
+
+economy:
+  coin-to-balance-rate: 1.0    # 1 枚金币物品 = 1.00 余额（1:1，可配置，§8.3）
+  starting-balance: 0.00       # 新玩家初始余额
+
+coin-item:
+  material: GOLD_NUGGET        # 自定义"金币"的基底材质（非原版金锭，§4.4）
+  custom-model-data: 20260101  # 自定义模型数据（资源包据此渲染专属贴图）
+  name: "&6金币"
+  lore:
+    - "&7 McAgora 服务器法定货币"
+    - "&8 /balance deposit 存入余额"
+
+guild:
+  name-min: 2
+  name-max: 12                 # 公会名 2~12 字符（允许中文），全服唯一不区分大小写
+  tag-min: 2
+  tag-max: 5                   # 标签 2~5 字符（英文/数字），全服唯一不区分大小写
+  max-members: 30              # 成员上限（含会长/干部）
+  officer-limit: 5             # 干部人数上限
+  invite-expire-minutes: 5     # 邀请有效期
+  kick-cooldown:
+    enabled: true              # 被踢后 24h 全服不可被任何公会邀请（可关）
+    hours: 24
+  leader-offline-days: 30      # 会长连续离线自动移交天数
+  leader-offline-warn-days: 7  # 预警线触发且会长离线 N 天时全公会公告（§3.5）
+  default-officer-fee: 0.002   # 新公会干部抽成默认 0.2%
+  default-member-fee: 0.005    # 新公会成员抽成默认 0.5%
+
+fund:
+  warn-threshold: 360.00       # 资金池预警线（Phase 1 固定阈值；Phase 2 接入实际地块租金后切换为 3 天租金总额动态计算）
+
+backup:
+  enabled: true
+  time: "04:00"                # 每日备份时刻（此时区按 timezone）
+  keep: 7                      # 保留最近 N 份
+  # 备份目录固定为插件数据目录下的 backups/（WAL checkpoint 后拷贝主库文件）
+
+storage:
+  file: mcagora.db             # 相对插件数据目录
+
+debug: false

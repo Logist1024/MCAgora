@@ -1,0 +1,6 @@
+name: Phase0Spike
+main: dev.mcagora.spike.Phase0SpikePlugin
+version: 0.1.0
+api-version: '26.1'
+description: Phase 0 version verification spike
+authors: [mcagora]

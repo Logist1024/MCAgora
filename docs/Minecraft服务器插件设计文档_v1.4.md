@@ -414,8 +414,8 @@
 - [x] 管理员命令清单（§3.10）；**审计日志**（§11.7）；**规模假设 ≤50 注册 / ≤20 并发**（§8）
 - [x] 主世界无插件保护（仅领地世界受保护，§2）；领地世界规格与选址交互（§5.2）
 
-**待实证（唯一前置项，Phase 0）：**
-- [ ] **目标版本 Minecraft: Java Edition 26.1.2 + 对应 Spigot 构建 + JDK 25**——v1.3 曾自称"已核实"但无证据，v1.4 降级为**待实证**。按 §12.1 完成 spike 后回填本项并改为 [x]；若验证失败，按 §11.1 回退策略处理。
+**待实证（唯一前置项，Phase 0）——已于 2026-12-17 实测通过：**
+- [x] **目标版本 Minecraft: Java Edition 26.1.2 + 对应 Spigot 构建 + JDK 25**。Phase 0 spike 实测：Mojang 官方清单确认 26.1.2 为正式版（发布 2026-04-09，`javaVersion=25`）；BuildTools 构建成功，实测服务端版本串 `4632-Spigot-566f972-690a402 (MC: 26.1.2)`（API `26.1.2-R0.1-SNAPSHOT`）；JDK 25（25.0.5）`--release 25` 插件编译、加载、`onEnable` 均无报错；SQLite+WAL 建表/读写/事务回滚在服务端内冒烟通过。协议号 775 / 数据版本 4790 目前为 minecraft.wiki 二手来源，待 §12.1 步骤 3（客户端进服）终证。
 
 ---
 
@@ -450,10 +450,12 @@
 
 ## 11. 技术实现约定（轻量方案）
 
-### 11.1 平台与版本（待 Phase 0 实证）
+### 11.1 平台与版本（Phase 0 已实证，2026-12-17）
 - **服务端**：Spigot（Java 版），玩家用原版客户端即可进入。
-- **目标 MC 版本**：**Minecraft: Java Edition 26.1.2**（v1.3 声称 2026-04-09 发布、协议号 775、数据版本 4790——**该信息未经独立核实，定性为待实证假设**）。
-- **JDK 版本**：**Java 25（最低要求）**；编译目标 `--release 25`。
+- **目标 MC 版本**：**Minecraft: Java Edition 26.1.2**——已实测：Mojang 官方清单确认为正式版（2026-04-09 发布），版本包声明 `javaVersion.majorVersion=25`（服务端需 Java 25 运行）。
+- **Spigot 构建**：BuildTools 构建成功，实测服务端版本串 `4632-Spigot-566f972-690a402 (MC: 26.1.2)`，API 版本 `26.1.2-R0.1-SNAPSHOT`（`spigot-api` 快照发布于 SpigotMC Nexus）。
+- **JDK 版本**：**Java 25（最低要求）**；编译目标 `--release 25`（实测 Microsoft JDK 25.0.5 编译与服务端启动均通过）。
+- **实测注意事项**：① sqlite-jdbc 3.55 在 JDK 25 下有 JNI restricted-method 告警，服务端 JVM 参数需加 `--enable-native-access=ALL-UNNAMED`；② BuildTools 内置 jgit 在本网络下拉取 git pack 易中断，可改用系统 git 预克隆 BuildData/Bukkit/CraftBukkit/Spigot 四仓库后再跑构建；③ 协议号 775 / 数据版本 4790 为 minecraft.wiki 二手来源，待客户端进服测试终证。
 - **Phase 0 验证与回退**：按 §12.1 执行版本验证 spike。**若验证失败**（版本不存在、Spigot 构建不可用或 API 不兼容），回退到**最近的稳定版本（1.21.x 系列 + JDK 21）**并重评 §11，其余设计（玩法/数值/数据）不受影响。
 
 ### 11.2 数据存储：SQLite（轻量）
@@ -522,7 +524,7 @@
 - [x] 技术架构定稿（§11，含网页内嵌方案）
 - [x] 管理员工具定义（§3.10）
 - [x] 分阶段计划与验收标准（§12.2）
-- [ ] **Phase 0 版本验证 spike 通过并回填 §9/§11.1（唯一未完成项）**
+- [x] **Phase 0 版本验证 spike 通过并回填 §9/§11.1（2026-12-17 实测：Spigot 26.1.2 构建、`--release 25` 编译加载、SQLite+WAL 冒烟均通过；客户端进服测试待人工执行）**
 - [ ] 排期：各 Phase 人力与时间点（评审会后填入）
 
 ---
