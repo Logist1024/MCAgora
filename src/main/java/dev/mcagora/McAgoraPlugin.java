@@ -51,7 +51,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.sql.SQLException;
@@ -317,19 +316,17 @@ public final class McAgoraPlugin extends JavaPlugin {
         try {
             yaml = YamlConfiguration.loadConfiguration(file);
             if (yaml.getConfigurationSection("categories") == null) {
-                try (var reader = new InputStreamReader(
-                        getResource("shop.yml"), StandardCharsets.UTF_8)) {
+                try (var in = getResource("shop.yml")) {
                     YamlConfiguration def = new YamlConfiguration();
-                    def.loadFromString(new String(reader.readAllBytes(), StandardCharsets.UTF_8));
+                    def.loadFromString(new String(in.readAllBytes(), StandardCharsets.UTF_8));
                     yaml = def;
                 }
             }
         } catch (Exception e) {
             getLogger().warning("[shop] shop.yml 解析失败，使用内置默认: " + e);
-            try (var reader = new InputStreamReader(
-                    getResource("shop.yml"), StandardCharsets.UTF_8)) {
+            try (var in = getResource("shop.yml")) {
                 yaml = new YamlConfiguration();
-                yaml.loadFromString(new String(reader.readAllBytes(), StandardCharsets.UTF_8));
+                yaml.loadFromString(new String(in.readAllBytes(), StandardCharsets.UTF_8));
             } catch (Exception e2) {
                 yaml = new YamlConfiguration();
             }

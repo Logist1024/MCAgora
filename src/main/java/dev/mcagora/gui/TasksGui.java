@@ -24,6 +24,11 @@ public final class TasksGui {
     }
 
     public static final class TasksHolder extends MenuHolder {
+        private final McAgoraPlugin plugin;
+
+        public TasksHolder(McAgoraPlugin plugin) {
+            this.plugin = plugin;
+        }
 
         @Override
         public void handleClick(Player player, InventoryClickEvent event, String action) {
@@ -32,7 +37,7 @@ public final class TasksGui {
     }
 
     public void open(Player viewer) {
-        TasksHolder holder = new TasksHolder();
+        TasksHolder holder = new TasksHolder(plugin);
         Inventory inv = Bukkit.createInventory(holder, 27, color("&8每日任务 &7（0 点刷新）"));
         holder.bindInventory(inv);
         inv.setItem(4, MenuHolder.button(plugin, new ItemStack(Material.LIME_CONCRETE),

@@ -2,8 +2,10 @@ package dev.mcagora.listener;
 
 import dev.mcagora.McAgoraPlugin;
 import org.bukkit.Location;
+
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Tameable;
 import org.bukkit.event.EventHandler;

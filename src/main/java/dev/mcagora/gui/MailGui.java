@@ -25,8 +25,10 @@ public final class MailGui {
     }
 
     public static final class MailHolder extends MenuHolder {
+        private final McAgoraPlugin plugin;
 
-        public MailHolder() {
+        public MailHolder(McAgoraPlugin plugin) {
+            this.plugin = plugin;
         }
 
         @Override
@@ -36,7 +38,7 @@ public final class MailGui {
     }
 
     public void open(Player viewer) {
-        MailHolder holder = new MailHolder();
+        MailHolder holder = new MailHolder(plugin);
         Inventory inv = Bukkit.createInventory(holder, 54, color("&8离线邮箱 &7（点击领取）"));
         holder.bindInventory(inv);
         plugin.delivery().mailOf(viewer.getUniqueId()).whenComplete((rows, t) ->

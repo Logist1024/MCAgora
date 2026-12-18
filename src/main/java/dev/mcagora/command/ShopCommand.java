@@ -171,20 +171,22 @@ public final class ShopCommand implements TabExecutor {
             }
         }
         long income = sellUnit * removed;
+        final int removedF = removed;
+        final long incomeF = income;
         long now = System.currentTimeMillis();
         UUIDPlaceholder u = new UUIDPlaceholder(player.getUniqueId());
         plugin.queue().submitTx(conn -> {
-            dev.mcagora.economy.Ledger.addBalance(conn, u.uuid, income);
+            dev.mcagora.economy.Ledger.addBalance(conn, u.uuid, incomeF);
             dev.mcagora.audit.AuditLog.write(conn, now, dev.mcagora.util.Ids.fmt(u.uuid),
-                    dev.mcagora.audit.AuditLog.SHOP_SELL, income, entry.material().name(),
-                    "qty=" + removed + " unit=" + sellUnit);
+                    dev.mcagora.audit.AuditLog.SHOP_SELL, incomeF, entry.material().name(),
+                    "qty=" + removedF + " unit=" + sellUnit);
             return dev.mcagora.util.Result.success(
                     dev.mcagora.economy.Ledger.balanceOf(conn, u.uuid));
         }).whenComplete((r, t) -> plugin.scheduler().sync(() -> {
             if (t != null || r == null || !r.ok) {
                 // 极端：入账失败，原额退还物品（宁丢勿刷方向的最小补偿）
-                if (removed > 0) {
-                    var back = new ItemStack(entry.material(), removed);
+                if (removedF > 0) {
+                    var back = new ItemStack(entry.material(), removedF);
                     player.getInventory().addItem(back);
                 }
                 plugin.messages().send(player, "error.internal");
@@ -197,9 +199,9 @@ public final class ShopCommand implements TabExecutor {
                 plugin.cache().putAccount(new dev.mcagora.cache.Views.AccountView(
                         u.uuid, acc.name(), newBalance, acc.lastSeen()));
             }
-            plugin.messages().send(player, "shop.sell-ok", removed,
+            plugin.messages().send(player, "shop.sell-ok", removedF,
                     dev.mcagora.market.ItemCodec.friendly(entry.material()),
-                    Money.format(income), Money.format(newBalance));
+                    Money.format(incomeF), Money.format(newBalance));
         }));
     }
 

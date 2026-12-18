@@ -32,11 +32,13 @@ public final class MarketGui {
 
     public static final class MarketHolder extends MenuHolder {
         public enum Screen { BROWSE, MINE, CONFIRM }
+        private final McAgoraPlugin plugin;
         public final Screen screen;
         public final int page;
         public final long listingId;
 
-        public MarketHolder(Screen screen, int page, long listingId) {
+        public MarketHolder(McAgoraPlugin plugin, Screen screen, int page, long listingId) {
+            this.plugin = plugin;
             this.screen = screen;
             this.page = page;
             this.listingId = listingId;
@@ -55,7 +57,7 @@ public final class MarketGui {
         int perPage = 45;
         int pages = Math.max(1, (listings.size() + perPage - 1) / perPage);
         page = Math.max(0, Math.min(page, pages - 1));
-        MarketHolder holder = new MarketHolder(MarketHolder.Screen.BROWSE, page, -1);
+        MarketHolder holder = new MarketHolder(plugin, MarketHolder.Screen.BROWSE, page, -1);
         Inventory inv = Bukkit.createInventory(holder, 54,
                 color("&8玩家市场 &7(" + (page + 1) + "/" + pages + ") 共 " + listings.size() + " 件"));
         holder.bindInventory(inv);
@@ -82,7 +84,7 @@ public final class MarketGui {
         int perPage = 45;
         int pages = Math.max(1, (mine.size() + perPage - 1) / perPage);
         page = Math.max(0, Math.min(page, pages - 1));
-        MarketHolder holder = new MarketHolder(MarketHolder.Screen.MINE, page, -1);
+        MarketHolder holder = new MarketHolder(plugin, MarketHolder.Screen.MINE, page, -1);
         Inventory inv = Bukkit.createInventory(holder, 54,
                 color("&8我的挂单 &7(" + (page + 1) + "/" + pages + ") 共 " + mine.size() + "/10"));
         holder.bindInventory(inv);
@@ -107,7 +109,7 @@ public final class MarketGui {
             openBrowse(viewer, 0);
             return;
         }
-        MarketHolder holder = new MarketHolder(MarketHolder.Screen.CONFIRM, 0, listingId);
+        MarketHolder holder = new MarketHolder(plugin, MarketHolder.Screen.CONFIRM, 0, listingId);
         Inventory inv = Bukkit.createInventory(holder, 27,
                 color("&8确认购买 &7#" + listingId));
         holder.bindInventory(inv);

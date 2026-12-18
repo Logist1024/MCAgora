@@ -10,7 +10,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
+
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,10 +30,12 @@ public final class ShopGui {
     // ---------- Holder ----------
 
     public static final class ShopHolder extends MenuHolder {
+        private final McAgoraPlugin plugin;
         public final String category; // null = 分类页
         public final int page;
 
-        public ShopHolder(String category, int page) {
+        public ShopHolder(McAgoraPlugin plugin, String category, int page) {
+            this.plugin = plugin;
             this.category = category;
             this.page = page;
         }
@@ -55,7 +57,7 @@ public final class ShopGui {
     }
 
     private void openCategories(Player viewer) {
-        ShopHolder holder = new ShopHolder(null, 0);
+        ShopHolder holder = new ShopHolder(plugin, null, 0);
         Inventory inv = Bukkit.createInventory(holder, 27, color("&8系统商店 &7- 分类"));
         holder.bindInventory(inv);
         int slot = 10;
@@ -74,7 +76,7 @@ public final class ShopGui {
         int perPage = 45;
         int pages = Math.max(1, (entries.size() + perPage - 1) / perPage);
         page = Math.max(0, Math.min(page, pages - 1));
-        ShopHolder holder = new ShopHolder(category, page);
+        ShopHolder holder = new ShopHolder(plugin, category, page);
         Inventory inv = Bukkit.createInventory(holder, 54,
                 color("&8系统商店 &7- &6" + category + " &7(" + (page + 1) + "/" + pages + ")"));
         holder.bindInventory(inv);
@@ -91,7 +93,7 @@ public final class ShopGui {
                     : "&c不可出售给商店"));
             lore.add(color("&e点击购买 1 件 &7| 潜行点击 &e16 件"));
             inv.setItem(i, MenuHolder.button(plugin, new ItemStack(e.material()),
-                    "buy:" + e.material().name(), name(e.material()), lore));
+                    "buy:" + e.material().name(), nameOf(e.material()), lore));
         }
         inv.setItem(45, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "back",
                 color("&7分类"), List.of()));
@@ -136,12 +138,8 @@ public final class ShopGui {
         }
     }
 
-    private ItemStack name(Material mat) {
-        ItemStack item = new ItemStack(mat);
-        ItemMeta meta = item.getItemMeta();
-        meta.setDisplayName(color("&f" + dev.mcagora.market.ItemCodec.friendly(mat)));
-        item.setItemMeta(meta);
-        return item;
+    private String nameOf(Material mat) {
+        return color("&f" + dev.mcagora.market.ItemCodec.friendly(mat));
     }
 
     private String color(String s) {
