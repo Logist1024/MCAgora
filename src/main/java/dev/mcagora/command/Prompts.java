@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Prompts {
 
-    public enum Type { INVITE, DEPOSIT, FEE }
+    public enum Type { INVITE, DEPOSIT, FEE, MARKET_LIST }
 
     public record Prompt(Type type, int guildId, String feeTarget, long expiresAtMillis) {}
 

@@ -34,6 +34,13 @@ public final class PlayerListener implements Listener {
                     }
                     // 资金池预警登录提醒（会长/干部，每日至多 1 次）
                     plugin.fundWarn().onJoin(p);
+                    // 邮箱未领取提示（§4.6）
+                    plugin.delivery().mailCountAsync(p.getUniqueId()).whenComplete((n, t2) ->
+                            plugin.scheduler().sync(() -> {
+                                if (t2 == null && n != null && n > 0 && p.isOnline()) {
+                                    plugin.messages().send(p, "mail.join-notice", n);
+                                }
+                            }));
                     // 领地租务离线补提醒（决策 D-010：每人每日 1 次）
                     landLoginReminders(p, now);
                 }));
@@ -81,6 +88,8 @@ public final class PlayerListener implements Listener {
         plugin.ledger().touch(e.getPlayer().getUniqueId(), e.getPlayer().getName(),
                 System.currentTimeMillis());
         plugin.prompts().cancel(e.getPlayer().getUniqueId());
+        // 任务进度立即落库（§4.5）
+        plugin.taskProgress().flushAndDrop(e.getPlayer().getUniqueId());
     }
 
     /** GUI 提示输入捕获：有活动 Prompt 时吞掉该条聊天并回主线程分发。 */
@@ -105,6 +114,7 @@ public final class PlayerListener implements Listener {
                     }
                     plugin.guildCommand().doFee(p, parts[0], parts[1]);
                 }
+                case MARKET_LIST -> plugin.marketCommand().doListHand(p, trimmed, 0);
             }
         });
     }

@@ -53,6 +53,46 @@ land:
   # 网格固定规格（代码常量 GridMath）：62×62=3844 块 32×32 地块，
   # 世界坐标 X/Z ∈ [-992, 991]，plot_id = cz*62+cx（决策 D-002）
 
+shop:
+  sell-rate: 0.60              # 收购价 = 买价 × 60%（§8.4；shop.yml 可按物品覆盖/标记不可卖）
+
+market:
+  base-tax: 0.05               # 基础交易税 5%（§8.5，按成交额全额计）
+  max-listings: 10             # 每人同时挂单上限
+  listing-hours: 48            # 挂单时长（小时），到期自动下架经邮箱退还
+  mail-capacity: 36            # 离线邮箱容量（格）
+
+tasks:
+  gather-target: 64            # 采集任务目标（破坏方块数）
+  kill-target: 16              # 击杀任务目标
+  trade-target: 1              # 交易任务目标（市场成交笔数，对手方当日去重）
+  reward-gather: 30.00         # 采集任务奖励（§8.6）
+  reward-kill: 40.00
+  reward-trade: 30.00
+  bonus-all: 50.00             # 全部完成额外奖励
+
+daily:
+  checkin-reward: 20.00        # 每日签到（§8.6）
+  checkin-streak-7: 100.00     # 连续第 7 天（14/21 同理）
+  checkin-streak-days: 7
+  online-reward: 10.00         # 每 30 分钟
+  online-interval-minutes: 30
+  online-daily-cap: 80.00      # 每日在线奖励上限
+
+drops:
+  enabled: true                # 打怪掉落金币物品（§8.7）
+  normal-min: 1                # 普通怪 1~3 枚
+  normal-max: 3
+  elite-min: 10                # 精英怪 10~20 枚
+  elite-max: 20
+  elite-types:                 # "精英怪"清单（裁决 D-018）
+    - WITHER
+    - WARDEN
+    - ELDER_GUARDIAN
+    - RAVAGER
+    - EVOKER
+  max-distance: 16             # 近身判定（格）
+
 backup:
   enabled: true
   time: "04:00"                # 每日备份时刻（此时区按 timezone）
