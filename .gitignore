@@ -6,3 +6,5 @@ dependency-reduced-pom.xml
 *.db
 *.db-wal
 *.db-shm
+.idea/
+*.iml
