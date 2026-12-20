@@ -27,9 +27,7 @@ import dev.mcagora.gui.MarketGui;
 import dev.mcagora.gui.MenuListener;
 import dev.mcagora.gui.ShopGui;
 import dev.mcagora.gui.TasksGui;
-import dev.mcagora.land.LandReleaseFlow;
 import dev.mcagora.land.LandService;
-import dev.mcagora.land.LandWorld;
 import dev.mcagora.listener.CombatDropListener;
 import dev.mcagora.listener.PlayerListener;
 import dev.mcagora.listener.TaskProgressListener;
@@ -81,7 +79,6 @@ public final class McAgoraPlugin extends JavaPlugin {
     private Ledger ledger;
     private GuildService guilds;
     private LandService land;
-    private World landWorld;
     private DeliveryService delivery;
     private MarketService market;
     private TaskService taskService;
@@ -182,19 +179,11 @@ public final class McAgoraPlugin extends JavaPlugin {
             return;
         }
 
-        // 领地世界（§5.2）：启动即创建，边界 2000×2000
-        if (config.land().worldEnabled()) {
-            landWorld = LandWorld.ensure(this);
-        }
-
-        // 启动对账（决策 D-006/D-007）：RELEASING 中间态重放清理；解散公会残留租约补释放
+        // 领地就在主世界（决策 D-039）：不创建独立世界，不修改主世界边界
+        // 启动对账（决策 D-043）：遗留 RELEASING 中间态直接删行；解散公会残留租约补释放（均不清容器）
         long bootNow = System.currentTimeMillis();
-        land.reconcileOnBoot(bootNow).thenAccept(plots -> {
-            getLogger().info("[land] 启动对账：待清容器地块 " + plots.size() + " 块");
-            for (int plot : plots) {
-                LandReleaseFlow.clearAndComplete(this, plot);
-            }
-        });
+        land.reconcileOnBoot(bootNow).thenAccept(plots ->
+                getLogger().info("[land] 启动对账：清理遗留租约 " + plots.size() + " 块（不清容器）"));
         // 错过的日结补跑（§5.5：依据持久化 last_settled_day，幂等）
         land.settleAll(bootNow).whenComplete((report, t) -> scheduler.sync(() -> {
             if (t != null) {
@@ -202,9 +191,6 @@ public final class McAgoraPlugin extends JavaPlugin {
                 return;
             }
             dev.mcagora.land.LandNotifier.dispatch(this, report.notices());
-            for (int plot : report.plotsToClear()) {
-                LandReleaseFlow.clearAndComplete(this, plot);
-            }
         }));
 
         coinItem = new CoinItem(this, () -> config);
@@ -505,7 +491,10 @@ public final class McAgoraPlugin extends JavaPlugin {
     public Ledger ledger() { return ledger; }
     public GuildService guilds() { return guilds; }
     public LandService land() { return land; }
-    public World landWorld() { return landWorld; }
+    /** 领地世界 = 主世界（懒取；决策 D-039：不再创建独立领地世界）。 */
+    public World landWorld() {
+        return Bukkit.getWorld(config.land().worldName());
+    }
     public DeliveryService delivery() { return delivery; }
     public MarketService market() { return market; }
     public TaskService tasks() { return taskService; }

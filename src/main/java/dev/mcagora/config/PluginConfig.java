@@ -80,17 +80,27 @@ public record PluginConfig(
         long threshold = dev.mcagora.util.Money.roundCents(
                 new BigDecimal(c.getString("fund.warn-threshold", "360.00")));
 
-        // land 节（§5/§8.8）：金额以分存储
+        // land 节（决策 D-039~D-042）：主世界按区块租地、出生点双圈、金额以分存储
+        String landWorldName = c.getString("land.world.name", "world");
+        int spawnX = 0;
+        int spawnZ = 0;
+        org.bukkit.World lw = org.bukkit.Bukkit.getWorld(landWorldName);
+        if (lw != null) {
+            spawnX = lw.getSpawnLocation().getBlockX();
+            spawnZ = lw.getSpawnLocation().getBlockZ();
+        }
         LandRules land = new LandRules(
-                c.getBoolean("land.world.enabled", true),
-                c.getString("land.world.name", "mcagora_land"),
-                c.getLong("land.world.seed", 0L),
+                landWorldName,
+                spawnX,
+                spawnZ,
+                c.getInt("land.spawn-protect-radius", 16),
+                c.getInt("land.spawn-rent-radius", 128),
                 dev.mcagora.util.Money.roundCents(
-                        new BigDecimal(c.getString("land.rent.normal-per-day", "20.00"))),
+                        new BigDecimal(c.getString("land.rent.normal-per-day", "5.00"))),
                 dev.mcagora.util.Money.roundCents(
-                        new BigDecimal(c.getString("land.rent.premium-per-day", "60.00"))),
-                c.getInt("land.limits.normal-per-guild", 3),
-                c.getInt("land.limits.premium-per-guild", 1),
+                        new BigDecimal(c.getString("land.rent.premium-per-day", "15.00"))),
+                c.getInt("land.limits.normal-per-guild", 0),
+                c.getInt("land.limits.premium-per-guild", 0),
                 c.getInt("land.limits.prepaid-days-max", 30),
                 c.getInt("land.limits.grace-days", 3),
                 c.getBoolean("land.auto-renew-default", true),

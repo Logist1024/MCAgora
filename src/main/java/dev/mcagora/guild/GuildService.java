@@ -633,6 +633,25 @@ public final class GuildService {
         return true;
     }
 
+    /**
+     * 事务内资金池退款/入账（领地主动退租退款等，决策 D-044）：fund_cents += cents 并写审计。
+     * 与 tryPayFund 对称；cents ≤ 0 时仅写零额审计（保留动作痕迹）或不写。
+     */
+    public static void creditFund(Connection conn, int guildId, long cents, long now,
+                                  String actor, String action, String detail) throws SQLException {
+        if (cents <= 0) {
+            AuditLog.write(conn, now, actor, action, 0L, "guild:" + guildId, detail);
+            return;
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE guilds SET fund_cents = fund_cents + ? WHERE id=? AND dissolved=0")) {
+            ps.setLong(1, cents);
+            ps.setInt(2, guildId);
+            ps.executeUpdate();
+        }
+        AuditLog.write(conn, now, actor, action, cents, "guild:" + guildId, detail);
+    }
+
     // ---------- 查询辅助 ----------
     /** 刷新某人邀请缓存（登录时）。 */
     public CompletableFuture<Void> refreshInvites(UUID uuid, long now) {

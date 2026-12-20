@@ -87,7 +87,7 @@ public final class ScheduledTasks {
 
     /**
      * 领地日结（§5.5）：每分钟尝试一次；是否真的有"当天未结算"由持久化 last_settled_day 决定
-     * （幂等，不依赖定时器准点）；结果回主线程派发通知与清容器（决策 D-006/D-010）。
+     * （幂等，不依赖定时器准点）；结果回主线程派发通知（决策 D-010；释放不清容器 D-043）。
      */
     private void landSettle(long now) {
         plugin.land().settleAll(now).whenComplete((report, t) -> plugin.scheduler().sync(() -> {
@@ -96,9 +96,6 @@ public final class ScheduledTasks {
                 return;
             }
             dev.mcagora.land.LandNotifier.dispatch(plugin, report.notices());
-            for (int plot : report.plotsToClear()) {
-                dev.mcagora.land.LandReleaseFlow.clearAndComplete(plugin, plot);
-            }
         }));
     }
 

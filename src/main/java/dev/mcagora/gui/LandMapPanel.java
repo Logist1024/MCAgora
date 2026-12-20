@@ -2,7 +2,7 @@ package dev.mcagora.gui;
 
 import dev.mcagora.McAgoraPlugin;
 import dev.mcagora.cache.Views.GuildSnapshot;
-import dev.mcagora.land.GridMath;
+import dev.mcagora.land.ChunkMath;
 import dev.mcagora.land.LeaseView;
 import dev.mcagora.util.Money;
 import org.bukkit.Bukkit;
@@ -19,14 +19,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 领地地图 GUI（§5.2 /land map，决策 D-011）：
- * 62×62 地块用 9×5 滑窗分页展示（每页 45 块 + 底行平移按钮），
- * 点空地 → 租地确认屏（等级/天数/总价），点自家地块 → 管理屏（续租/自动续费/传送），
- * 点他公会地块 → 聊天栏显示公会标签信息。全部写操作走 LandService 串行队列。
+ * 领地地图 GUI（决策 D-039 / D-045）：以玩家所在区块为中心，按区块显示窗口（9 列 × 5 行 = 45 个区块，
+ * 受箱子最大 54 格限制；翻页按 9/5 区块平移到相邻窗口），点空区块 → 租地设置屏，
+ * 点自家区块 → 管理屏（续租 / 自动续费 / 传送 / 退租），点他公会区块 → 聊天栏只读信息。
+ * 全部写操作走 LandService 串行队列。
  */
 public final class LandMapPanel {
 
-    /** 主图窗口：9 列 × 5 行。 */
+    /** 主图窗口：9 列 × 5 行区块（底行 9 格为导航）。 */
     public static final int WIN_W = 9;
     public static final int WIN_H = 5;
     private static final int[] RENT_DAYS = {1, 7, 14, 30};
@@ -40,21 +40,17 @@ public final class LandMapPanel {
     // ---------- 主图 ----------
 
     public void openMap(Player viewer, int cx0, int cz0) {
-        cx0 = Math.max(0, Math.min(cx0, GridMath.GRID - WIN_W));
-        cz0 = Math.max(0, Math.min(cz0, GridMath.GRID - WIN_H));
         GuildSnapshot myGuild = plugin.cache().guildOf(viewer.getUniqueId());
         String title = ChatColor.translateAlternateColorCodes('&',
-                "&8领地地图 &7X" + cx0 + "-" + (cx0 + WIN_W - 1)
-                        + " Z" + cz0 + "-" + (cz0 + WIN_H - 1));
+                "&8领地地图 &7X" + cx0 + "~" + (cx0 + WIN_W - 1)
+                        + " Z" + cz0 + "~" + (cz0 + WIN_H - 1));
         LandMapHolder holder = LandMapHolder.map(this, cx0, cz0);
         Inventory inv = Bukkit.createInventory(holder, 54, title);
         holder.bindInventory(inv);
 
         for (int row = 0; row < WIN_H; row++) {
             for (int col = 0; col < WIN_W; col++) {
-                int cx = cx0 + col;
-                int cz = cz0 + row;
-                inv.setItem(row * WIN_W + col, plotItem(myGuild, cx, cz));
+                inv.setItem(row * WIN_W + col, plotItem(myGuild, cx0 + col, cz0 + row));
             }
         }
         fillNavBar(inv, cx0, cz0, myGuild);
@@ -62,8 +58,8 @@ public final class LandMapPanel {
     }
 
     private ItemStack plotItem(GuildSnapshot myGuild, int cx, int cz) {
-        int plotId = GridMath.plotId(cx, cz);
-        LeaseView lease = plugin.land().lease(plotId);
+        long plotKey = ChunkMath.keyOf(cx, cz);
+        LeaseView lease = plugin.land().lease(plotKey);
         Material mat;
         String name;
         List<String> lore = new ArrayList<>();
@@ -71,7 +67,11 @@ public final class LandMapPanel {
         if (lease == null) {
             mat = Material.LIME_STAINED_GLASS_PANE;
             name = "&a空置 " + pos;
-            lore.add(color("&7左键：租地设置"));
+            if (nearSpawn(cx, cz)) {
+                lore.add(color("&c出生点附近，禁止租地"));
+            } else {
+                lore.add(color("&7左键：租地设置"));
+            }
             lore.add(color("&8租金：普通 " + Money.format(plugin.config().land().normalRentCents())
                     + " / 高级 " + Money.format(plugin.config().land().premiumRentCents()) + " 每天"));
         } else if (myGuild != null && lease.guildId() == myGuild.id()) {
@@ -83,7 +83,7 @@ public final class LandMapPanel {
             lore.add(color("&7付至：&e" + lease.paidUntilDay()));
             lore.add(color("&7状态：" + (grace ? "&c宽限期" : "&a正常")
                     + " &7自动续费：" + (lease.autoRenew() ? "&a开" : "&c关")));
-            lore.add(color("&7左键：管理（续租/自动/传送）"));
+            lore.add(color("&7左键：管理（续租/自动/传送/退租）"));
         } else {
             GuildSnapshot owner = plugin.cache().guild(lease.guildId());
             mat = Material.GRAY_CONCRETE;
@@ -96,40 +96,50 @@ public final class LandMapPanel {
         meta.setDisplayName(color(name));
         meta.setLore(lore);
         meta.getPersistentDataContainer().set(
-                new org.bukkit.NamespacedKey(plugin, "gui_plot"),
-                PersistentDataType.INTEGER, plotId);
+                new org.bukkit.NamespacedKey(plugin, "gui_plot_key"),
+                PersistentDataType.LONG, plotKey);
         item.setItemMeta(meta);
         return item;
+    }
+
+    private boolean nearSpawn(int cx, int cz) {
+        var r = plugin.config().land();
+        return r.spawnRentRadius() > 0
+                && dev.mcagora.land.LandService.chunkDistanceTo(cx, cz, r.spawnX(), r.spawnZ())
+                        < r.spawnRentRadius();
     }
 
     private void fillNavBar(Inventory inv, int cx0, int cz0, GuildSnapshot myGuild) {
         inv.setItem(45, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "prev_x",
                 color("&7◀ 西移窗（X-" + WIN_W + "）"), List.of()));
         inv.setItem(46, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "prev_z",
-                color("&7◀ 北移窗（Z-" + WIN_H + "）"), List.of()));
+                color("&7▲ 北移窗（Z-" + WIN_H + "）"), List.of()));
         inv.setItem(47, plain(Material.MAP,
-                color("&6当前窗口 &7X" + cx0 + "-" + (cx0 + WIN_W - 1) + " Z" + cz0 + "-" + (cz0 + WIN_H - 1))));
+                color("&6当前窗口 &7X" + cx0 + "~" + (cx0 + WIN_W - 1)
+                        + " Z" + cz0 + "~" + (cz0 + WIN_H - 1))));
         inv.setItem(48, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "next_z",
-                color("&7南移窗（Z+" + WIN_H + "）▶"), List.of()));
+                color("&7▼ 南移窗（Z+" + WIN_H + "）"), List.of()));
         inv.setItem(49, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "next_x",
                 color("&7东移窗（X+" + WIN_W + "）▶"), List.of()));
         inv.setItem(50, plain(Material.NAME_TAG, color("&e我的领地 &7"
-                + (myGuild == null ? "未加入公会" : plugin.land().leasesOfGuild(myGuild.id()).size() + " 块"))));
+                + (myGuild == null ? "未加入公会"
+                : plugin.land().leasesOfGuild(myGuild.id()).size() + " 块"))));
         inv.setItem(51, MenuHolder.button(plugin, new ItemStack(Material.SUNFLOWER), "refresh",
                 color("&7刷新"), List.of()));
-        inv.setItem(52, plain(Material.BOOK, color(color(
-                "&8图例：&a空置 &f| &9自家 &f| &5自家高级 &f| &6宽限期 &f| &8他公会"))));
+        inv.setItem(52, plain(Material.BOOK, color(
+                "&8图例：&a空置 &f| &9自家 &f| &5自家高级 &f| &6宽限期 &f| &8他公会")));
         inv.setItem(53, MenuHolder.button(plugin, new ItemStack(Material.BARRIER), "close",
                 color("&c关闭"), List.of()));
     }
 
     // ---------- 租地确认屏 ----------
 
-    public void openRentSetup(Player viewer, int plotId, boolean premium, int days) {
-        int cx = GridMath.cxOf(plotId);
-        int cz = GridMath.czOf(plotId);
-        LandMapHolder holder = LandMapHolder.rentSetup(this, plotId, cx, cz, premium, days);
-        Inventory inv = Bukkit.createInventory(holder, 27, color("&8租地确认 &7(" + cx + ", " + cz + ")"));
+    public void openRentSetup(Player viewer, long plotKey, boolean premium, int days) {
+        int cx = ChunkMath.cxOf(plotKey);
+        int cz = ChunkMath.czOf(plotKey);
+        LandMapHolder holder = LandMapHolder.rentSetup(this, plotKey, cx, cz, premium, days);
+        Inventory inv = Bukkit.createInventory(holder, 27,
+                color("&8租地确认 &7(" + cx + ", " + cz + ")"));
         holder.bindInventory(inv);
 
         inv.setItem(4, MenuHolder.button(plugin,
@@ -158,20 +168,21 @@ public final class LandMapPanel {
         viewer.openInventory(inv);
     }
 
-    // ---------- 地块管理屏（自家） ----------
+    // ---------- 区块管理屏（自家） ----------
 
-    public void openManage(Player viewer, int plotId) {
-        LeaseView lease = plugin.land().lease(plotId);
+    public void openManage(Player viewer, long plotKey) {
+        LeaseView lease = plugin.land().lease(plotKey);
         if (lease == null) return;
-        int cx = GridMath.cxOf(plotId);
-        int cz = GridMath.czOf(plotId);
-        LandMapHolder holder = LandMapHolder.manage(this, plotId, cx, cz);
-        Inventory inv = Bukkit.createInventory(holder, 27, color("&8地块管理 &7(" + cx + ", " + cz + ")"));
+        int cx = ChunkMath.cxOf(plotKey);
+        int cz = ChunkMath.czOf(plotKey);
+        LandMapHolder holder = LandMapHolder.manage(this, plotKey, cx, cz);
+        Inventory inv = Bukkit.createInventory(holder, 27,
+                color("&8区块管理 &7(" + cx + ", " + cz + ")"));
         holder.bindInventory(inv);
 
         boolean grace = LeaseView.GRACE.equals(lease.state());
         inv.setItem(4, plain("PREMIUM".equals(lease.tier()) ? Material.PURPLE_CONCRETE : Material.BLUE_CONCRETE,
-                color("&9自家地块 (" + cx + ", " + cz + ")")));
+                color("&9自家区块 (" + cx + ", " + cz + ")")));
         for (int i = 0; i < RENT_DAYS.length; i++) {
             int d = RENT_DAYS[i];
             inv.setItem(9 + i, MenuHolder.button(plugin, new ItemStack(Material.PAPER),
@@ -186,8 +197,10 @@ public final class LandMapPanel {
         inv.setItem(15, plain(Material.CLOCK, color("&7付至：&e" + lease.paidUntilDay()
                 + (grace ? " &c（宽限期 " + lease.graceUntilDay() + " 前）" : ""))));
         inv.setItem(16, MenuHolder.button(plugin, new ItemStack(Material.ENDER_PEARL), "tp",
-                color("&d传送到地块中心"), List.of()));
-        inv.setItem(22, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "back",
+                color("&d传送到区块中心"), List.of()));
+        inv.setItem(22, MenuHolder.button(plugin, new ItemStack(Material.BARRIER), "unrent",
+                color("&c主动退租（剩余天数退还资金池）"), List.of()));
+        inv.setItem(23, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "back",
                 color("&7返回地图"), List.of()));
         viewer.openInventory(inv);
     }
@@ -218,22 +231,27 @@ public final class LandMapPanel {
             case "close" -> player.closeInventory();
             case "" -> {
                 if (clicked == null) return;
-                Integer plotId = plotIdOf(clicked);
-                if (plotId == null) return;
-                LeaseView lease = plugin.land().lease(plotId);
+                Long plotKey = plotKeyOf(clicked);
+                if (plotKey == null) return;
+                LeaseView lease = plugin.land().lease(plotKey);
                 GuildSnapshot myGuild = plugin.cache().guildOf(player.getUniqueId());
                 if (lease == null) {
                     if (myGuild == null) {
                         plugin.messages().send(player, "land.not-in-guild");
                         return;
                     }
-                    openRentSetup(player, plotId, false, 7);
+                    if (nearSpawn(ChunkMath.cxOf(plotKey), ChunkMath.czOf(plotKey))) {
+                        plugin.messages().send(player, "land.too-close-spawn",
+                                plugin.config().land().spawnRentRadius());
+                        return;
+                    }
+                    openRentSetup(player, plotKey, false, 7);
                 } else if (myGuild != null && lease.guildId() == myGuild.id()) {
-                    openManage(player, plotId);
+                    openManage(player, plotKey);
                 } else {
                     GuildSnapshot owner = plugin.cache().guild(lease.guildId());
                     plugin.messages().send(player, "land.info-line",
-                            GridMath.cxOf(plotId), GridMath.czOf(plotId),
+                            lease.cx(), lease.cz(),
                             "PREMIUM".equals(lease.tier()) ? "高级" : "普通",
                             Money.format(rentPerDay(lease)),
                             owner == null ? "?" : owner.name());
@@ -245,13 +263,13 @@ public final class LandMapPanel {
 
     private void routeRentSetup(Player player, LandMapHolder holder, String action) {
         switch (action) {
-            case "toggle_tier" -> openRentSetup(player, holder.plotId, !holder.premium, holder.days);
-            case "cancel" -> openMap(player, holder.cx0, holder.cz0);
+            case "toggle_tier" -> openRentSetup(player, holder.plotKey, !holder.premium, holder.days);
+            case "cancel" -> openMap(player, holder.cx0 - WIN_W / 2, holder.cz0 - WIN_H / 2);
             case "confirm_rent" -> doRent(player, holder);
             default -> {
                 if (action.startsWith("day_")) {
                     try {
-                        openRentSetup(player, holder.plotId, holder.premium,
+                        openRentSetup(player, holder.plotKey, holder.premium,
                                 Integer.parseInt(action.substring(4)));
                     } catch (NumberFormatException ignored) {
                     }
@@ -266,34 +284,37 @@ public final class LandMapPanel {
             plugin.messages().send(player, "land.not-in-guild");
             return;
         }
+        int cx = ChunkMath.cxOf(holder.plotKey);
+        int cz = ChunkMath.czOf(holder.plotKey);
         long now = System.currentTimeMillis();
-        plugin.land().rent(myGuild.id(), player.getUniqueId(), holder.cx0, holder.cz0,
+        plugin.land().rent(myGuild.id(), player.getUniqueId(), cx, cz,
                         holder.days, holder.premium, now)
                 .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
                     if (t != null || r == null || !r.ok) {
                         sendFail(player, r, t);
                         return;
                     }
-                    plugin.messages().send(player, "land.rent-success",
-                            holder.cx0, holder.cz0,
+                    plugin.messages().send(player, "land.rent-success", cx, cz,
                             holder.premium ? "高级" : "普通",
                             holder.days, Money.format(r.value.paidCents()), r.value.paidUntilDay());
                     broadcastGuild(myGuild, "land.rent-broadcast",
-                            player.getName(), holder.cx0, holder.cz0,
+                            player.getName(), cx, cz,
                             holder.premium ? "高级" : "普通", holder.days);
-                    openMap(player, holder.cx0, holder.cz0);
+                    openMap(player, cx - WIN_W / 2, cz - WIN_H / 2);
                 }));
     }
 
     private void routeManage(Player player, LandMapHolder holder, String action) {
+        int cx = ChunkMath.cxOf(holder.plotKey);
+        int cz = ChunkMath.czOf(holder.plotKey);
         switch (action) {
             case "toggle_auto" -> {
-                LeaseView lease = plugin.land().lease(holder.plotId);
+                LeaseView lease = plugin.land().lease(holder.plotKey);
                 if (lease == null) return;
                 GuildSnapshot myGuild = plugin.cache().guildOf(player.getUniqueId());
                 if (myGuild == null) return;
                 boolean target = !lease.autoRenew();
-                plugin.land().setAuto(myGuild.id(), player.getUniqueId(), holder.plotId,
+                plugin.land().setAuto(myGuild.id(), player.getUniqueId(), holder.plotKey,
                                 target, System.currentTimeMillis())
                         .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
                             if (t != null || r == null || !r.ok) {
@@ -301,16 +322,17 @@ public final class LandMapPanel {
                                 return;
                             }
                             plugin.messages().send(player, target ? "land.auto-on" : "land.auto-off",
-                                    GridMath.cxOf(holder.plotId), GridMath.czOf(holder.plotId));
-                            openManage(player, holder.plotId);
+                                    cx, cz);
+                            openManage(player, holder.plotKey);
                         }));
             }
-            case "tp" -> plugin.landCommand().doTp(player, holder.cx0, holder.cz0);
-            case "back" -> openMap(player, GridMath.cxOf(holder.plotId), GridMath.czOf(holder.plotId));
+            case "tp" -> plugin.landCommand().doTp(player, cx, cz);
+            case "unrent" -> doUnrent(player, holder.plotKey);
+            case "back" -> openMap(player, cx - WIN_W / 2, cz - WIN_H / 2);
             default -> {
                 if (action.startsWith("renew_")) {
                     try {
-                        doRenew(player, holder.plotId, Integer.parseInt(action.substring(6)));
+                        doRenew(player, holder.plotKey, Integer.parseInt(action.substring(6)));
                     } catch (NumberFormatException ignored) {
                     }
                 }
@@ -318,13 +340,13 @@ public final class LandMapPanel {
         }
     }
 
-    private void doRenew(Player player, int plotId, int days) {
+    private void doRenew(Player player, long plotKey, int days) {
         GuildSnapshot myGuild = plugin.cache().guildOf(player.getUniqueId());
         if (myGuild == null) {
             plugin.messages().send(player, "land.not-in-guild");
             return;
         }
-        plugin.land().renew(myGuild.id(), player.getUniqueId(), plotId, days,
+        plugin.land().renew(myGuild.id(), player.getUniqueId(), plotKey, days,
                         System.currentTimeMillis())
                 .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
                     if (t != null || r == null || !r.ok) {
@@ -332,18 +354,41 @@ public final class LandMapPanel {
                         return;
                     }
                     plugin.messages().send(player, "land.renew-success",
-                            GridMath.cxOf(plotId), GridMath.czOf(plotId), days,
+                            ChunkMath.cxOf(plotKey), ChunkMath.czOf(plotKey), days,
                             Money.format(r.value.paidCents()), r.value.paidUntilDay());
-                    openManage(player, plotId);
+                    openManage(player, plotKey);
+                }));
+    }
+
+    private void doUnrent(Player player, long plotKey) {
+        GuildSnapshot myGuild = plugin.cache().guildOf(player.getUniqueId());
+        if (myGuild == null) {
+            plugin.messages().send(player, "land.not-in-guild");
+            return;
+        }
+        int cx = ChunkMath.cxOf(plotKey);
+        int cz = ChunkMath.czOf(plotKey);
+        plugin.land().unrent(myGuild.id(), player.getUniqueId(), plotKey,
+                        System.currentTimeMillis())
+                .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
+                    if (t != null || r == null || !r.ok) {
+                        sendFail(player, r, t);
+                        return;
+                    }
+                    plugin.messages().send(player, "land.unrent-ok", cx, cz,
+                            r.value.refundDays(), Money.format(r.value.refundCents()));
+                    broadcastGuild(myGuild, "land.unrent-broadcast", player.getName(), cx, cz,
+                            Money.format(r.value.refundCents()));
+                    openMap(player, cx - WIN_W / 2, cz - WIN_H / 2);
                 }));
     }
 
     // ---------- 工具 ----------
 
-    private Integer plotIdOf(ItemStack item) {
+    private Long plotKeyOf(ItemStack item) {
         if (item == null || !item.hasItemMeta()) return null;
         return item.getItemMeta().getPersistentDataContainer()
-                .get(new org.bukkit.NamespacedKey(plugin, "gui_plot"), PersistentDataType.INTEGER);
+                .get(new org.bukkit.NamespacedKey(plugin, "gui_plot_key"), PersistentDataType.LONG);
     }
 
     private ItemStack plain(Material mat, String name) {

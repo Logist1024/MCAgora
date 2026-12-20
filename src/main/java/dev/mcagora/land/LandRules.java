@@ -3,17 +3,23 @@ package dev.mcagora.land;
 import java.math.BigDecimal;
 
 /**
- * 领地玩法参数（config.yml land 节 → 运行期规则；reload 后以新值生效）。
- * 默认值对照 §8.8；金额一律以"分"表示。
+ * 领地玩法参数（config.yml land 节 → 运行期规则；reload 后以新值生效，决策 D-039~D-042）。
+ * 默认值：主世界按区块租地、出生点双圈（16 保护 / 128 禁租）、普通 5.00/天、高级 15.00/天、
+ * 每公会数量不限（0 = 不限）。金额一律以"分"表示。
+ *
+ * <p>{@code spawnX}/{@code spawnZ} 为世界出生点方块坐标（由 PluginConfig 从主世界读取；
+ * 测试默认 0,0），用于禁租圈判定。</p>
  */
 public record LandRules(
-        boolean worldEnabled,
-        String worldName,
-        long worldSeed,
-        long normalRentCents,      // 2000 = 20.00/天
-        long premiumRentCents,     // 6000 = 60.00/天
-        int maxNormalPerGuild,     // 3
-        int maxPremiumPerGuild,    // 1
+        String worldName,          // "world"（仅主世界）
+        int spawnX,                // 世界出生点 X
+        int spawnZ,                // 世界出生点 Z
+        int spawnProtectRadius,    // 出生点禁止破坏/放置半径（OP 可绕过）
+        int spawnRentRadius,       // 出生点禁止租地半径
+        long normalRentCents,      // 500 = 5.00/天/区块
+        long premiumRentCents,     // 1500 = 15.00/天/区块
+        int maxNormalPerGuild,     // 0 = 不限
+        int maxPremiumPerGuild,    // 0 = 不限
         int maxPrepaidDays,        // 30
         int graceDays,             // 3
         boolean autoRenewDefault,  // true
@@ -21,7 +27,7 @@ public record LandRules(
         boolean opBypass) {
 
     public static LandRules defaults() {
-        return new LandRules(true, "mcagora_land", 0L, 2000, 6000, 3, 1, 30, 3, true, 3, true);
+        return new LandRules("world", 0, 0, 16, 128, 500, 1500, 0, 0, 30, 3, true, 3, true);
     }
 
     /** 等级日租金（分）。 */

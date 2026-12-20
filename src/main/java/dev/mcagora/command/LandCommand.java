@@ -3,11 +3,13 @@ package dev.mcagora.command;
 import dev.mcagora.McAgoraPlugin;
 import dev.mcagora.cache.Views.GuildSnapshot;
 import dev.mcagora.guild.Role;
-import dev.mcagora.land.GridMath;
+import dev.mcagora.land.ChunkMath;
 import dev.mcagora.land.LeaseView;
 import dev.mcagora.land.LandWorld;
 import dev.mcagora.util.Money;
 import dev.mcagora.util.Result;
+import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabExecutor;
@@ -17,13 +19,13 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * /land（§5，权限 mcagora.land）：我的领地 / map 地图选地 / rent / info / renew / auto / tp。
- * 写操作全部经 LandService 串行队列；坐标统一为网格 cx,cz（0~61，决策 D-002）。
+ * /land（决策 D-039/D-040/D-044）：我的领地 / map 区块地图 / rent / info / renew / auto / unrent / tp。
+ * 写操作全部经 LandService 串行队列；坐标统一为区块坐标 cx,cz（可为负，1 区块 = 16×16）。
  */
 public final class LandCommand implements TabExecutor {
 
     private static final Set<String> SUBS = Set.of(
-            "map", "rent", "info", "renew", "auto", "tp");
+            "map", "rent", "info", "renew", "auto", "unrent", "tp");
 
     private final McAgoraPlugin plugin;
 
@@ -43,6 +45,7 @@ public final class LandCommand implements TabExecutor {
             case "map" -> {
                 GuildSnapshot guild = requireGuild(player);
                 if (guild == null) return true;
+                int[] now = currentChunk(player);
                 if (args.length >= 3) {
                     try {
                         plugin.landMap().openMap(player, Integer.parseInt(args[1]),
@@ -51,59 +54,93 @@ public final class LandCommand implements TabExecutor {
                         plugin.messages().send(player, "land.plot-invalid");
                     }
                 } else {
-                    plugin.landMap().openMap(player, 0, 0);
+                    plugin.landMap().openMap(player, now == null ? 0 : now[0],
+                            now == null ? 0 : now[1]);
                 }
             }
-            case "rent" -> {
-                if (args.length < 4) {
-                    plugin.messages().send(player, "land.usage");
-                    return true;
-                }
-                doRent(player, parseCoord(player, args[1]), parseCoord(player, args[2]),
-                        parseInt(player, args[3]),
-                        args.length >= 5 && args[4].equalsIgnoreCase("premium"));
-            }
+            case "rent" -> doRent(player, args);
             case "info" -> {
-                if (args.length < 3) {
-                    plugin.messages().send(player, "land.usage");
-                    return true;
-                }
-                doInfo(player, parseCoord(player, args[1]), parseCoord(player, args[2]));
+                int[] c = coordinatesOrDefault(player, args);
+                if (c == null) return true;
+                doInfo(player, c[0], c[1]);
             }
             case "renew" -> {
-                if (args.length < 4) {
-                    plugin.messages().send(player, "land.usage");
-                    return true;
+                int days = 1;
+                if (args.length >= 2) {
+                    Integer d = parseInt(player, args[1]);
+                    if (d == null) return true;
+                    days = d;
                 }
-                doRenew(player, parseCoord(player, args[1]), parseCoord(player, args[2]),
-                        parseInt(player, args[3]));
+                int[] c = coordinatesOrDefault(player, args);
+                if (c == null) return true;
+                doRenew(player, c[0], c[1], days);
             }
             case "auto" -> {
-                if (args.length < 4) {
+                if (args.length < 2) {
                     plugin.messages().send(player, "land.usage");
                     return true;
                 }
-                doAuto(player, parseCoord(player, args[1]), parseCoord(player, args[2]),
-                        args[3].equalsIgnoreCase("on") || args[3].equalsIgnoreCase("true"));
+                int[] c = coordinatesOrDefault(player, args);
+                if (c == null) return true;
+                doAuto(player, c[0], c[1],
+                        args[args.length - 1].equalsIgnoreCase("on")
+                                || args[args.length - 1].equalsIgnoreCase("true"));
             }
-            case "tp" -> {
-                if (args.length < 3) {
-                    plugin.messages().send(player, "land.usage");
-                    return true;
-                }
-                doTp(player, parseCoord(player, args[1]), parseCoord(player, args[2]));
+            case "unrent" -> {
+                int[] c = coordinatesOrDefault(player, args);
+                if (c == null) return true;
+                doUnrent(player, c[0], c[1]);
             }
+            case "tp" -> doTp(player, args);
             default -> plugin.messages().send(player, "land.usage");
         }
         return true;
     }
 
-    private Integer parseCoord(Player player, String s) {
-        try {
-            return Integer.parseInt(s);
-        } catch (NumberFormatException e) {
-            plugin.messages().send(player, "land.plot-invalid");
+    // ---------- 坐标解析 ----------
+
+    /** 当前所在区块（仅主世界）；不在主世界发提示并返回 null。 */
+    private int[] currentChunk(Player player) {
+        World w = plugin.landWorld();
+        Location loc = player.getLocation();
+        if (w == null || loc.getWorld() == null || !loc.getWorld().equals(w)) {
+            plugin.messages().send(player, "land.not-in-world");
             return null;
+        }
+        return new int[]{ChunkMath.chunkOf(loc.getBlockX()), ChunkMath.chunkOf(loc.getBlockZ())};
+    }
+
+    /**
+     * 解析 [cx cz] 坐标；缺省时取当前区块。sub 命令参数从 args[1] 起。
+     * 支持 `info [cx cz]`、`renew [days] [cx cz]`、`auto <on|off>`、`unrent [cx cz]`。
+     */
+    private int[] coordinatesOrDefault(Player player, String[] args) {
+        // 从参数里挑出两个连续整数作为坐标，其余（如 on/off、天数）忽略
+        Integer cx = null, cz = null;
+        for (int i = 1; i < args.length - 1; i++) {
+            if (isInt(args[i]) && isInt(args[i + 1])
+                    && !args[i].equalsIgnoreCase("on") && !args[i].equalsIgnoreCase("off")) {
+                cx = Integer.parseInt(args[i]);
+                cz = Integer.parseInt(args[i + 1]);
+                break;
+            }
+        }
+        if (cx != null) {
+            if (!ChunkMath.valid(cx, cz)) {
+                plugin.messages().send(player, "land.plot-invalid");
+                return null;
+            }
+            return new int[]{cx, cz};
+        }
+        return currentChunk(player);
+    }
+
+    private static boolean isInt(String s) {
+        try {
+            Integer.parseInt(s);
+            return true;
+        } catch (NumberFormatException e) {
+            return false;
         }
     }
 
@@ -140,7 +177,7 @@ public final class LandCommand implements TabExecutor {
         List<LeaseView> leases = plugin.land().leasesOfGuild(guild.id());
         plugin.messages().send(player, "land.header");
         if (leases.isEmpty()) {
-            plugin.messages().send(player, "land.none");
+            plugin.messages().sendSuggest(player, "land.none", "/land map");
             return;
         }
         for (LeaseView v : leases) {
@@ -158,35 +195,46 @@ public final class LandCommand implements TabExecutor {
 
     // ---------- 租地 ----------
 
-    private void doRent(Player player, Integer cx, Integer cz, Integer days, boolean premium) {
-        if (cx == null || cz == null || days == null) return;
+    private void doRent(Player player, String[] args) {
+        int days = 1;
+        boolean premium = false;
+        if (args.length >= 2) {
+            if (args[1].equalsIgnoreCase("premium")) {
+                premium = true;
+            } else {
+                Integer d = parseInt(player, args[1]);
+                if (d == null) return;
+                days = d;
+            }
+        }
+        if (args.length >= 3 && args[2].equalsIgnoreCase("premium")) premium = true;
+        int[] c = currentChunk(player);
+        if (c == null) return;
         GuildSnapshot guild = requireGuild(player);
         if (guild == null || !officerOrAbove(player, guild)) return;
         long now = System.currentTimeMillis();
-        plugin.land().rent(guild.id(), player.getUniqueId(), cx, cz, days, premium, now)
+        final int cx = c[0], cz = c[1];
+        final int dayCount = days;
+        final boolean prem = premium;
+        plugin.land().rent(guild.id(), player.getUniqueId(), cx, cz, dayCount, prem, now)
                 .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
                     if (t != null || r == null || !r.ok) {
                         sendFail(player, r, t);
                         return;
                     }
                     plugin.messages().send(player, "land.rent-success", cx, cz,
-                            premium ? "高级" : "普通", days,
+                            prem ? "高级" : "普通", dayCount,
                             Money.format(r.value.paidCents()), r.value.paidUntilDay());
                     broadcastGuild(guild, "land.rent-broadcast", player.getName(), cx, cz,
-                            premium ? "高级" : "普通", days);
+                            prem ? "高级" : "普通", dayCount);
                 }));
     }
 
     // ---------- 信息 ----------
 
-    private void doInfo(Player player, Integer cx, Integer cz) {
-        if (cx == null || cz == null) return;
-        int plotId = GridMath.plotId(cx, cz);
-        if (plotId < 0) {
-            plugin.messages().send(player, "land.plot-invalid");
-            return;
-        }
-        LeaseView lease = plugin.land().lease(plotId);
+    private void doInfo(Player player, int cx, int cz) {
+        long plotKey = ChunkMath.keyOf(cx, cz);
+        LeaseView lease = plugin.land().lease(plotKey);
         if (lease == null) {
             plugin.messages().send(player, "land.info-free", cx, cz);
             return;
@@ -207,12 +255,11 @@ public final class LandCommand implements TabExecutor {
 
     // ---------- 续租 / 自动续费 ----------
 
-    private void doRenew(Player player, Integer cx, Integer cz, Integer days) {
-        if (cx == null || cz == null || days == null) return;
+    private void doRenew(Player player, int cx, int cz, int days) {
         GuildSnapshot guild = requireGuild(player);
         if (guild == null || !officerOrAbove(player, guild)) return;
-        int plotId = GridMath.plotId(cx, cz);
-        plugin.land().renew(guild.id(), player.getUniqueId(), plotId, days,
+        long plotKey = ChunkMath.keyOf(cx, cz);
+        plugin.land().renew(guild.id(), player.getUniqueId(), plotKey, days,
                         System.currentTimeMillis())
                 .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
                     if (t != null || r == null || !r.ok) {
@@ -224,12 +271,11 @@ public final class LandCommand implements TabExecutor {
                 }));
     }
 
-    private void doAuto(Player player, Integer cx, Integer cz, boolean on) {
-        if (cx == null || cz == null) return;
+    private void doAuto(Player player, int cx, int cz, boolean on) {
         GuildSnapshot guild = requireGuild(player);
         if (guild == null || !officerOrAbove(player, guild)) return;
-        int plotId = GridMath.plotId(cx, cz);
-        plugin.land().setAuto(guild.id(), player.getUniqueId(), plotId, on,
+        long plotKey = ChunkMath.keyOf(cx, cz);
+        plugin.land().setAuto(guild.id(), player.getUniqueId(), plotKey, on,
                         System.currentTimeMillis())
                 .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
                     if (t != null || r == null || !r.ok) {
@@ -240,32 +286,69 @@ public final class LandCommand implements TabExecutor {
                 }));
     }
 
+    // ---------- 主动退租 ----------
+
+    private void doUnrent(Player player, int cx, int cz) {
+        GuildSnapshot guild = requireGuild(player);
+        if (guild == null || !officerOrAbove(player, guild)) return;
+        long plotKey = ChunkMath.keyOf(cx, cz);
+        plugin.land().unrent(guild.id(), player.getUniqueId(), plotKey,
+                        System.currentTimeMillis())
+                .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
+                    if (t != null || r == null || !r.ok) {
+                        sendFail(player, r, t);
+                        return;
+                    }
+                    plugin.messages().send(player, "land.unrent-ok", cx, cz,
+                            r.value.refundDays(), Money.format(r.value.refundCents()));
+                    broadcastGuild(guild, "land.unrent-broadcast", player.getName(), cx, cz,
+                            Money.format(r.value.refundCents()));
+                }));
+    }
+
     // ---------- 传送 ----------
 
+    /** 传送到指定区块中心地表（GUI 调用）。 */
     public void doTp(Player player, int cx, int cz) {
-        GuildSnapshot guild = requireGuild(player);
-        if (guild == null) return;
-        int plotId = GridMath.plotId(cx, cz);
-        LeaseView lease = plugin.land().lease(plotId);
-        if (lease == null || lease.guildId() != guild.id()) {
-            plugin.messages().send(player, "land.tp-no-own");
+        World world = plugin.landWorld();
+        if (world == null || !ChunkMath.valid(cx, cz)) {
+            plugin.messages().send(player, "error.internal");
             return;
         }
-        // 高级领地仅会长/干部（§5.4）
-        if (!lease.isNormal()) {
-            Role role = guild.roleOf(player.getUniqueId());
-            if (role == null || role.rank() < Role.OFFICER.rank()) {
-                plugin.messages().send(player, "land.tp-premium-no-entry");
-                return;
-            }
-        }
-        var world = plugin.landWorld();
+        player.teleport(LandWorld.tpPoint(world, cx, cz));
+        plugin.messages().send(player, "land.tp-success", cx, cz);
+    }
+
+    private void doTp(Player player, String[] args) {
+        World world = plugin.landWorld();
         if (world == null) {
             plugin.messages().send(player, "error.internal");
             return;
         }
-        player.teleport(LandWorld.tpPoint(world, plotId));
-        plugin.messages().send(player, "land.tp-success", cx, cz);
+        int[] c = null;
+        for (int i = 1; i < args.length - 1; i++) {
+            if (isInt(args[i]) && isInt(args[i + 1])) {
+                c = new int[]{Integer.parseInt(args[i]), Integer.parseInt(args[i + 1])};
+                break;
+            }
+        }
+        if (c == null) {
+            GuildSnapshot guild = requireGuild(player);
+            if (guild == null) return;
+            List<LeaseView> leases = plugin.land().leasesOfGuild(guild.id());
+            if (leases.isEmpty()) {
+                plugin.messages().send(player, "land.tp-no-own");
+                return;
+            }
+            LeaseView first = leases.get(0);
+            c = new int[]{first.cx(), first.cz()};
+        }
+        if (!ChunkMath.valid(c[0], c[1])) {
+            plugin.messages().send(player, "land.plot-invalid");
+            return;
+        }
+        player.teleport(LandWorld.tpPoint(world, c[0], c[1]));
+        plugin.messages().send(player, "land.tp-success", c[0], c[1]);
     }
 
     // ---------- 公共 ----------
@@ -292,11 +375,11 @@ public final class LandCommand implements TabExecutor {
         if (args.length == 1) {
             return SUBS.stream().filter(s -> s.startsWith(args[0].toLowerCase())).sorted().toList();
         }
-        if (args.length == 4 && args[0].equalsIgnoreCase("rent")) {
-            return List.of("premium");
-        }
-        if (args.length == 4 && (args[0].equalsIgnoreCase("auto"))) {
+        if (args[0].equalsIgnoreCase("auto") && args.length == 2) {
             return List.of("on", "off");
+        }
+        if (args[0].equalsIgnoreCase("rent") && args.length == 3) {
+            return List.of("premium");
         }
         return List.of();
     }

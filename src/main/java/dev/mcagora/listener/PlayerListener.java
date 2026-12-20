@@ -38,7 +38,7 @@ public final class PlayerListener implements Listener {
                     plugin.delivery().mailCountAsync(p.getUniqueId()).whenComplete((n, t2) ->
                             plugin.scheduler().sync(() -> {
                                 if (t2 == null && n != null && n > 0 && p.isOnline()) {
-                                    plugin.messages().send(p, "mail.join-notice", n);
+                                    plugin.messages().sendSuggest(p, "mail.join-notice", "/mail", n);
                                 }
                             }));
                     // 领地租务离线补提醒（决策 D-010：每人每日 1 次）

@@ -1,11 +1,12 @@
 package dev.mcagora.land;
 
 /**
- * 租约内存快照（只读展示/高频保护判定用；权威校验一律在写队列事务内做）。
+ * 租约内存快照（只读展示 / 高频保护判定用；权威校验一律在写队列事务内做）。
  * state ∈ ACTIVE / GRACE / RELEASING；day 字段为 ISO 日期键（见 DayKey）。
+ * {@code plotKey} 为 64 位区块 key（见 {@link ChunkMath}），{@code cx/cz} 为区块坐标。
  */
 public record LeaseView(
-        int plotId,
+        long plotKey,
         int cx,
         int cz,
         int guildId,

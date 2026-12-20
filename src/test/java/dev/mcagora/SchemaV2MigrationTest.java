@@ -71,9 +71,9 @@ class SchemaV2MigrationTest {
                         "aaa00000-0000-0000-0000-000000000001"), 100_000, 0));
                 var rent = TestEnv.awaitOk(env.land.rent(1,
                         java.util.UUID.fromString("aaa00000-0000-0000-0000-000000000001"),
-                        3, 4, 2, false, TestEnv.millis("2026-12-10T10:00")));
+                        100, 100, 2, false, TestEnv.millis("2026-12-10T10:00")));
                 assertTrue(rent.ok);
-                assertEquals("2026-12-11", env.land.lease(rent.value.plotId()).paidUntilDay());
+                assertEquals("2026-12-11", env.land.lease(rent.value.plotKey()).paidUntilDay());
                 // 幂等：再迁移不报错、版本不变
                 Schema.migrate(env.db, 1L);
                 try (Statement st = env.db.writeConnection().createStatement();

@@ -11,6 +11,8 @@ import java.util.List;
 /**
  * /web（§7.2/§11.4）：token 生成（明文仅显示一次）与重置失效。
  * 重置同时踢掉该玩家全部网页会话。
+ * 无参数时显示网页控制台链接（点击用浏览器打开；D-038）；
+ * token 明文整行可点击复制，免去聊天栏里难以手动选中的麻烦。
  */
 public final class WebCommand implements TabExecutor {
 
@@ -26,17 +28,22 @@ public final class WebCommand implements TabExecutor {
             plugin.messages().send(sender, "balance.no-player");
             return true;
         }
-        String sub = args.length == 0 ? "token" : args[0].toLowerCase();
+        String sub = args.length == 0 ? "" : args[0].toLowerCase();
         long now = System.currentTimeMillis();
         switch (sub) {
-            case "token", "" -> plugin.webTokens().create(player.getUniqueId(),
+            case "" -> {
+                plugin.messages().sendUrl(player, "web.console-link", consoleUrl());
+                plugin.messages().sendSuggest(player, "web.console-hint", "/web token");
+            }
+            case "token" -> plugin.webTokens().create(player.getUniqueId(),
                             player.getName(), now)
                     .whenComplete((token, t) -> plugin.scheduler().sync(() -> {
                         if (t != null || token == null) {
                             plugin.messages().send(player, "error.internal");
                             return;
                         }
-                        plugin.messages().send(player, "web.token-created", token);
+                        // 令牌整行点击复制（聊天栏里的长串令牌不便手动选中）
+                        plugin.messages().sendCopy(player, "web.token-created", token);
                         plugin.messages().send(player, "web.token-once",
                                 plugin.config().web().tokenDays());
                         // 旧会话全部失效（新 token 登录后重新建立）
@@ -55,6 +62,17 @@ public final class WebCommand implements TabExecutor {
             default -> plugin.messages().send(player, "web.usage");
         }
         return true;
+    }
+
+    /** 网页控制台地址：loopback 监听统一按本机地址给出，便于客户端浏览器直接打开。 */
+    private String consoleUrl() {
+        var web = plugin.config().web();
+        String host = web.bind();
+        if (host == null || host.isBlank()
+                || host.equals("0.0.0.0") || host.equals("::") || host.equals("[::]")) {
+            host = "127.0.0.1";
+        }
+        return (web.tlsEnabled() ? "https://" : "http://") + host + ":" + web.port() + "/";
     }
 
     @Override

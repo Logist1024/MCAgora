@@ -7,7 +7,7 @@ import dev.mcagora.McAgoraPlugin;
 import dev.mcagora.cache.Views.AccountView;
 import dev.mcagora.cache.Views.GuildSnapshot;
 import dev.mcagora.guild.Role;
-import dev.mcagora.land.GridMath;
+import dev.mcagora.land.ChunkMath;
 import dev.mcagora.land.LeaseView;
 import dev.mcagora.market.ItemCodec;
 import dev.mcagora.market.ListingView;
@@ -190,7 +190,7 @@ public final class PluginWebApi implements WebServer.WebApi {
         if (g2 != null) {
             for (LeaseView v : plugin.land().leasesOfGuild(g2.id())) {
                 JsonObject l = new JsonObject();
-                l.addProperty("plot", v.plotId());
+                l.addProperty("plot", v.plotKey());
                 l.addProperty("cx", v.cx());
                 l.addProperty("cz", v.cz());
                 l.addProperty("tier", v.tier());
@@ -216,11 +216,11 @@ public final class PluginWebApi implements WebServer.WebApi {
     }
 
     private void landInfo(UUID player, BiConsumer<Integer, String> respond) {
-        // 网格占用状态（读内存缓存）
-        JsonArray grid = new JsonArray();
+        // 已租区块全量（读内存缓存）
+        JsonArray claims = new JsonArray();
         for (LeaseView v : plugin.land().leasesOfAll()) {
             JsonObject o = new JsonObject();
-            o.addProperty("plot", v.plotId());
+            o.addProperty("plot", v.plotKey());
             o.addProperty("cx", v.cx());
             o.addProperty("cz", v.cz());
             GuildSnapshot owner = plugin.cache().guild(v.guildId());
@@ -228,13 +228,55 @@ public final class PluginWebApi implements WebServer.WebApi {
             o.addProperty("mine", owner != null && owner.members().containsKey(player));
             o.addProperty("tier", v.tier());
             o.addProperty("state", v.state());
-            grid.add(o);
+            o.addProperty("paidUntil", v.paidUntilDay());
+            o.addProperty("autoRenew", v.autoRenew());
+            claims.add(o);
         }
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);
-        out.addProperty("grid", GridMath.GRID);
-        out.add("plots", grid);
-        respond.accept(200, GSON.toJson(out));
+        out.add("claims", claims);
+        // 出生点双圈 + 价格配置
+        var r = plugin.config().land();
+        JsonObject spawn = new JsonObject();
+        spawn.addProperty("x", r.spawnX());
+        spawn.addProperty("z", r.spawnZ());
+        spawn.addProperty("protectRadius", r.spawnProtectRadius());
+        spawn.addProperty("rentRadius", r.spawnRentRadius());
+        out.add("spawn", spawn);
+        JsonObject cfg = new JsonObject();
+        cfg.addProperty("normalRent", r.normalRentCents());
+        cfg.addProperty("premiumRent", r.premiumRentCents());
+        cfg.addProperty("maxPrepaidDays", r.maxPrepaidDays());
+        cfg.addProperty("graceDays", r.graceDays());
+        cfg.addProperty("worldName", r.worldName());
+        out.add("config", cfg);
+        // 玩家当前位置（读写 Bukkit 必须回主线程，§11.6）
+        plugin.scheduler().sync(() -> {
+            try {
+                Player p = Bukkit.getPlayer(player);
+                if (p != null) {
+                    var loc = p.getLocation();
+                    JsonObject pl = new JsonObject();
+                    pl.addProperty("name", p.getName());
+                    pl.addProperty("uuid", p.getUniqueId().toString());
+                    pl.addProperty("world", loc.getWorld() == null ? "" : loc.getWorld().getName());
+                    pl.addProperty("x", loc.getX());
+                    pl.addProperty("y", loc.getY());
+                    pl.addProperty("z", loc.getZ());
+                    boolean inWorld = loc.getWorld() != null && loc.getWorld().getName()
+                            .equals(plugin.config().land().worldName());
+                    pl.addProperty("inWorld", inWorld);
+                    int cx = ChunkMath.chunkOf((int) Math.floor(loc.getX()));
+                    int cz = ChunkMath.chunkOf((int) Math.floor(loc.getZ()));
+                    pl.addProperty("cx", cx);
+                    pl.addProperty("cz", cz);
+                    out.add("player", pl);
+                }
+            } catch (Exception ignored) {
+                // 位置读取失败不影响区块数据
+            }
+            respond.accept(200, GSON.toJson(out));
+        });
     }
 
     private void shopCatalog(BiConsumer<Integer, String> respond) {
@@ -368,11 +410,8 @@ public final class PluginWebApi implements WebServer.WebApi {
                         .whenComplete((r, t) -> {
                             respondResult(respond, r, t, "guild", null);
                             if (r != null && r.ok) {
-                                // 名下领地收回（决策 D-007）
-                                plugin.land().releaseByGuild(gid, "web", now)
-                                        .thenAccept(plots -> plots.forEach(plot ->
-                                                dev.mcagora.land.LandReleaseFlow
-                                                        .clearAndComplete(plugin, plot)));
+                                // 名下领地收回（决策 D-043：直接删租约，不清容器）
+                                plugin.land().releaseByGuild(gid, "web", now);
                             }
                         });
             }
@@ -483,16 +522,41 @@ public final class PluginWebApi implements WebServer.WebApi {
         final int gid = guild.id();
         int cx = intv(body, "cx"), cz = intv(body, "cz");
         int days = Math.max(1, intv(body, "days"));
+        long plotKey;
+        try {
+            plotKey = ChunkMath.keyOf(cx, cz);
+        } catch (IllegalArgumentException e) {
+            respond.accept(400, "{\"ok\":false,\"error\":\"land.plot-invalid\"}");
+            return;
+        }
         switch (action) {
             case "rent" -> plugin.land().rent(gid, p, cx, cz, days,
                             body.has("premium") && body.get("premium").isJsonPrimitive()
                                     && body.get("premium").getAsBoolean(), now)
                     .whenComplete((r, t) -> respondResult(respond, r, t, "plot", null));
-            case "renew" -> plugin.land().renew(gid, p, GridMath.plotId(cx, cz), days, now)
+            case "renew" -> plugin.land().renew(gid, p, plotKey, days, now)
                     .whenComplete((r, t) -> respondResult(respond, r, t, "plot", null));
-            case "auto" -> plugin.land().setAuto(gid, p, GridMath.plotId(cx, cz),
+            case "auto" -> plugin.land().setAuto(gid, p, plotKey,
                             "on".equalsIgnoreCase(str(body, "on")) || intv(body, "on") == 1, now)
                     .whenComplete((r, t) -> respondResult(respond, r, t, "plot", null));
+            case "unrent" -> plugin.land().unrent(gid, p, plotKey, now)
+                    .whenComplete((r, t) -> respondResult(respond, r, t, "plot", null));
+            case "tp" -> {
+                // 传送到区块中心地表：Bukkit 调用必须回主线程（§11.6）
+                final int tcx = cx, tcz = cz;
+                plugin.scheduler().sync(() -> {
+                    Player pl = Bukkit.getPlayer(p);
+                    var w = plugin.landWorld();
+                    if (pl == null || w == null) {
+                        respond.accept(400, "{\"ok\":false,\"error\":\"require-online\"}");
+                        return;
+                    }
+                    pl.teleport(dev.mcagora.land.LandWorld.tpPoint(w, tcx, tcz));
+                    JsonObject out = new JsonObject();
+                    out.addProperty("ok", true);
+                    respond.accept(200, GSON.toJson(out));
+                });
+            }
             default -> respond.accept(400, "{\"ok\":false,\"error\":\"bad-action\"}");
         }
     }

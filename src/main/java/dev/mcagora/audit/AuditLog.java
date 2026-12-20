@@ -40,6 +40,7 @@ public final class AuditLog {
     public static final String LAND_AUTO_SET = "LAND_AUTO_SET";
     public static final String LAND_RELEASE = "LAND_RELEASE";
     public static final String LAND_RELEASE_DONE = "LAND_RELEASE_DONE";
+    public static final String LAND_UNRENT = "LAND_UNRENT";
     public static final String GADMIN_LAND_RELEASE = "GADMIN_LAND_RELEASE";
     // Phase 3 动作清单（§4/§11.7）
     public static final String SHOP_BUY = "SHOP_BUY";

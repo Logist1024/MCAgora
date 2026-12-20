@@ -106,6 +106,59 @@ public final class Messages {
         to.sendMessage(raw(key, args));
     }
 
+    /**
+     * 发送整行可点击文案（D-038）：整行附加 ClickEvent。
+     * action 为 OPEN_URL / COPY_TO_CLIPBOARD / SUGGEST_COMMAND 等；
+     * 非玩家发送者退化为普通文本。
+     */
+    public void sendClick(CommandSender to, String key,
+                          net.md_5.bungee.api.chat.ClickEvent.Action action,
+                          String value, String hoverText, Object... args) {
+        String legacy = prefix + raw(key, args);
+        if (!(to instanceof Player player)) {
+            to.sendMessage(legacy);
+            return;
+        }
+        BaseComponent[] comps = TextComponent.fromLegacyText(legacy);
+        net.md_5.bungee.api.chat.ClickEvent click =
+                new net.md_5.bungee.api.chat.ClickEvent(action, value);
+        net.md_5.bungee.api.chat.HoverEvent hover = hoverText == null ? null
+                : new net.md_5.bungee.api.chat.HoverEvent(
+                        net.md_5.bungee.api.chat.HoverEvent.Action.SHOW_TEXT,
+                        new net.md_5.bungee.api.chat.ComponentBuilder(hoverText).create());
+        for (BaseComponent c : comps) {
+            c.setClickEvent(click);
+            if (hover != null) c.setHoverEvent(hover);
+        }
+        player.spigot().sendMessage(comps);
+    }
+
+    /** 点击在浏览器打开链接。 */
+    public void sendUrl(CommandSender to, String key, String url, Object... args) {
+        sendClick(to, key, net.md_5.bungee.api.chat.ClickEvent.Action.OPEN_URL,
+                url, "点击在浏览器打开", withFirst(url, args));
+    }
+
+    /** 点击复制文本到剪贴板（令牌等）；显示的文本即被复制的文本。 */
+    public void sendCopy(CommandSender to, String key, String value, Object... args) {
+        sendClick(to, key, net.md_5.bungee.api.chat.ClickEvent.Action.COPY_TO_CLIPBOARD,
+                value, "点击复制", withFirst(value, args));
+    }
+
+    /** 点击把命令填入聊天输入框（不直接执行）。 */
+    public void sendSuggest(CommandSender to, String key, String command, Object... args) {
+        sendClick(to, key, net.md_5.bungee.api.chat.ClickEvent.Action.SUGGEST_COMMAND,
+                command, "点击填入命令", args);
+    }
+
+    /** 把点击值本身也作为第一个占位符实参（链接/令牌文案里 %url%、%token% 即取该值）。 */
+    private static Object[] withFirst(String first, Object[] rest) {
+        Object[] out = new Object[rest.length + 1];
+        out[0] = first;
+        System.arraycopy(rest, 0, out, 1, rest.length);
+        return out;
+    }
+
     /** 失败的 Result 直接按其 code+args 发送。 */
     public void sendFail(CommandSender to, dev.mcagora.util.Result<?> r) {
         send(to, r.code, r.args);

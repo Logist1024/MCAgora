@@ -22,8 +22,8 @@ public final class LandNotifier {
         for (LandService.LandNotice n : notices) {
             GuildSnapshot guild = plugin.cache().guild(n.guildId());
             if (guild == null) continue; // 已解散公会不再推送
-            LeaseView lease = n.plotId() >= 0 ? plugin.land().lease(n.plotId()) : null;
-            Rendered rendered = renderNotice(n.kind(), n.plotId(), lease, sustainDays(plugin, lease));
+            LeaseView lease = n.plotKey() >= 0 ? plugin.land().lease(n.plotKey()) : null;
+            Rendered rendered = renderNotice(n.kind(), n.plotKey(), lease, sustainDays(plugin, lease));
             if (rendered == null) continue; // 未知种类/快照缺失：宁可不发，也不发残缺文案
             String msg = plugin.messages().prefix()
                     + plugin.messages().raw(rendered.key(), rendered.args().toArray());
@@ -46,20 +46,20 @@ public final class LandNotifier {
     /** 渲染结果：文案键 + 按序实参（与 messages.yml 占位符一一对应，见 LandNotifierRenderTest）。 */
     public record Rendered(String key, List<Object> args) {}
 
-    /** 通知种类前缀：kind 以 "前缀:地块" 编码（"LAND_RELEASE:130" → "LAND_RELEASE:"）。 */
+    /** 通知种类前缀：kind 以 "前缀:区块key" 编码（"LAND_RELEASE:130" → "LAND_RELEASE:"）。 */
     public static String kindBase(String kind) {
         int idx = kind.indexOf(':');
         return idx >= 0 ? kind.substring(0, idx + 1) : kind;
     }
 
     /**
-     * 纯渲染（无 Bukkit，可单测）：种类 + 地块编号 + 租约快照 → 文案键与实参；未知种类返回 null。
-     * 坐标取自地块编号（释放通知发出时租约行可能已删除，不能依赖快照）。
+     * 纯渲染（无 Bukkit，可单测）：种类 + 区块 key + 租约快照 → 文案键与实参；未知种类返回 null。
+     * 区块坐标取自 key（释放通知发出时租约行可能已删除，不能依赖快照）。
      */
-    public static Rendered renderNotice(String kind, int plotId, LeaseView lease, long sustainDays) {
-        if (plotId < 0) return null;
-        int cx = GridMath.cxOf(plotId);
-        int cz = GridMath.czOf(plotId);
+    public static Rendered renderNotice(String kind, long plotKey, LeaseView lease, long sustainDays) {
+        if (plotKey < 0) return null;
+        int cx = ChunkMath.cxOf(plotKey);
+        int cz = ChunkMath.czOf(plotKey);
         switch (kindBase(kind)) {
             case LandService.NOTIFY_EXPIRE_2 -> {
                 return expireNotice(lease, cx, cz, 2, sustainDays);
@@ -70,7 +70,6 @@ public final class LandNotifier {
             case LandService.NOTIFY_GRACE -> {
                 if (lease == null) return null;
                 String until = lease.graceUntilDay() == null ? "?" : lease.graceUntilDay();
-                // 已关自动续费的租约不会自动重试扣费，文案不能说"每日自动重试"
                 return new Rendered(lease.autoRenew() ? "land.notify-grace" : "land.notify-grace-manual",
                         List.<Object>of(cx, cz, until));
             }

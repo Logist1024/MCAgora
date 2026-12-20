@@ -126,7 +126,7 @@ public final class ShopGui {
             case "next" -> open(player, holder.category, holder.page + 1);
             case "sellhint" -> {
                 player.closeInventory();
-                plugin.messages().send(player, "shop.sell-hint");
+                plugin.messages().sendSuggest(player, "shop.sell-hint", "/shop sell hand");
             }
             default -> {
                 if (a.startsWith("cat:")) {

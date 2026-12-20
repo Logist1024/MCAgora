@@ -122,14 +122,9 @@ public final class GAdminCommand implements TabExecutor {
                             r.value.guildName(), Money.format(r.value.fundCents()), r.value.leaderName());
                     plugin.guildCommand().broadcastToUuids(members, "fund.dissolve-refund-broadcast",
                             Money.format(r.value.fundCents()), r.value.leaderName());
-                    // 名下领地收回（决策 D-007：命令层直调 releaseByGuild，清容器后回自由池）
+                    // 名下领地收回（决策 D-043：直接删租约回自由池，不清容器）
                     plugin.land().releaseByGuild(snap.id(), actor(sender),
-                                    System.currentTimeMillis())
-                            .thenAccept(plots -> {
-                                for (int plot : plots) {
-                                    dev.mcagora.land.LandReleaseFlow.clearAndComplete(plugin, plot);
-                                }
-                            });
+                            System.currentTimeMillis());
                 }));
     }
 
@@ -222,28 +217,28 @@ public final class GAdminCommand implements TabExecutor {
 
     // ---------- 领地管理扩展（Phase 2） ----------
 
-    /** /gadmin landinfo <cx> <cz>：查看地块租约详情。 */
+    /** /gadmin landinfo <cx> <cz>：查看区块租约详情。 */
     private void landInfo(CommandSender sender, String[] args) {
         if (args.length < 3) {
             plugin.messages().send(sender, "land.gadmin-usage");
             return;
         }
-        int plotId;
+        int cx, cz;
         try {
-            plotId = dev.mcagora.land.GridMath.plotId(
-                    Integer.parseInt(args[1]), Integer.parseInt(args[2]));
+            cx = Integer.parseInt(args[1]);
+            cz = Integer.parseInt(args[2]);
         } catch (NumberFormatException e) {
             plugin.messages().send(sender, "land.plot-invalid");
             return;
         }
-        if (plotId < 0) {
+        if (!dev.mcagora.land.ChunkMath.valid(cx, cz)) {
             plugin.messages().send(sender, "land.plot-invalid");
             return;
         }
-        var lease = plugin.land().lease(plotId);
+        long plotKey = dev.mcagora.land.ChunkMath.keyOf(cx, cz);
+        var lease = plugin.land().lease(plotKey);
         if (lease == null) {
-            plugin.messages().send(sender, "land.info-free",
-                    Integer.parseInt(args[1]), Integer.parseInt(args[2]));
+            plugin.messages().send(sender, "land.info-free", cx, cz);
             return;
         }
         var owner = plugin.cache().guild(lease.guildId());
@@ -255,7 +250,7 @@ public final class GAdminCommand implements TabExecutor {
                 lease.paidUntilDay(), lease.autoRenew() ? "on" : "off");
     }
 
-    /** /gadmin landrelease <cx> <cz>：强制释放（审计 GADMIN_LAND_RELEASE）。 */
+    /** /gadmin landrelease <cx> <cz>：强制释放（审计 GADMIN_LAND_RELEASE；不清容器）。 */
     private void landRelease(CommandSender sender, String[] args) {
         if (args.length < 3) {
             plugin.messages().send(sender, "land.gadmin-usage");
@@ -269,12 +264,12 @@ public final class GAdminCommand implements TabExecutor {
             plugin.messages().send(sender, "land.plot-invalid");
             return;
         }
-        int plotId = dev.mcagora.land.GridMath.plotId(cx, cz);
-        if (plotId < 0) {
+        if (!dev.mcagora.land.ChunkMath.valid(cx, cz)) {
             plugin.messages().send(sender, "land.plot-invalid");
             return;
         }
-        plugin.land().releaseByAdmin(plotId, actor(sender), System.currentTimeMillis())
+        long plotKey = dev.mcagora.land.ChunkMath.keyOf(cx, cz);
+        plugin.land().releaseByAdmin(plotKey, actor(sender), System.currentTimeMillis())
                 .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
                     if (t != null || r == null || !r.ok) {
                         if (r != null && !r.ok) plugin.messages().sendFail(sender, r);
@@ -285,7 +280,6 @@ public final class GAdminCommand implements TabExecutor {
                     plugin.messages().send(sender, "land.gadmin-release-done", cx, cz);
                     // 与日结释放同一文案，发给公会在线成员（D-033）
                     dev.mcagora.land.LandNotifier.dispatch(plugin, r.value.notices());
-                    dev.mcagora.land.LandReleaseFlow.clearAndComplete(plugin, r.value.plotId());
                 }));
     }
 

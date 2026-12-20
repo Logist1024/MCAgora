@@ -36,22 +36,21 @@ fund:
 
 land:
   world:
-    enabled: true              # 插件启动时创建领地世界（§5.2）
-    name: mcagora_land
-    seed: 0                    # 0 = 随机种子；指定后固定地形
+    name: world                # 仅主世界；不再创建独立领地世界（决策 D-039）
+  spawn-protect-radius: 16     # 出生点该半径内禁止破坏/放置（OP 可绕过）
+  spawn-rent-radius: 128       # 出生点该半径内禁止租地（16~128 格可建不可租）
   rent:
-    normal-per-day: 20.00      # 普通领地租金（金币/天/块，§8.8）
-    premium-per-day: 60.00     # 高级领地租金
+    normal-per-day: 5.00       # 普通区块租金（金币/天/区块，决策 D-041）
+    premium-per-day: 15.00     # 高级区块租金（仅会长/干部可进/交互）
   limits:
-    normal-per-guild: 3        # 每公会普通地块上限
-    premium-per-guild: 1       # 每公会高级地块上限
+    normal-per-guild: 0        # 每公会普通区块上限（0 = 不限）
+    premium-per-guild: 0       # 每公会高级区块上限（0 = 不限）
     prepaid-days-max: 30       # 一次预付/续付上限（天）
     grace-days: 3              # 宽限期天数（§5.5）
   auto-renew-default: true     # 新租约默认自动续费
   warn-multiplier-days: 3      # 动态预警线倍数：3 × 日租金总额（决策 D-009）
-  op-bypass: true              # OP 默认绕过领地保护（可关）
-  # 网格固定规格（代码常量 GridMath）：62×62=3844 块 32×32 地块，
-  # 世界坐标 X/Z ∈ [-992, 991]，plot_id = cz*62+cx（决策 D-002）
+  op-bypass: true              # OP 默认绕过领地保护/出生点保护（可关）
+  # 地块单位 = 1 个区块（16×16 方块），主世界任意未出租区块均可租（决策 D-039）
 
 shop:
   sell-rate: 0.60              # 收购价 = 买价 × 60%（§8.4；shop.yml 可按物品覆盖/标记不可卖）

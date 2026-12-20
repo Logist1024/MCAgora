@@ -303,8 +303,11 @@ public final class WebServer {
         ex.getResponseHeaders().add("X-Frame-Options", "DENY");
         ex.getResponseHeaders().add("Referrer-Policy", "no-referrer");
         ex.getResponseHeaders().add("Cache-Control", "no-store");
+        // 脚本/样式全部走同源外部文件（web/app.js、web/app.css），因此无需 'unsafe-inline'：
+        // 之前 index.html 用内联 <script>/onclick，被 default-src 'self' 拦掉，导致“点登录没反应”。
         ex.getResponseHeaders().add("Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data:");
+                "default-src 'self'; img-src 'self' data: https://mc-heads.net https://crafatar.com; style-src 'self'; "
+                        + "script-src 'self'; base-uri 'none'; form-action 'self'");
     }
 
     private String clientIp(HttpExchange ex) {

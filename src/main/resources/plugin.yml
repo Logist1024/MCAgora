@@ -1,6 +1,6 @@
 name: McAgora
 main: dev.mcagora.McAgoraPlugin
-version: 0.4.0
+version: 0.5.0
 api-version: '26.1'
 description: Special items + web console (Phase 4)
 authors: [mcagora]
@@ -17,8 +17,8 @@ commands:
     aliases: [g]
     permission: mcagora.guild
   land:
-    description: 领地租赁：地图选地、租地、续租、自动续费、传送
-    usage: /land [map|rent|info|renew|auto|tp]（详见 /land 不带参数的帮助）
+    description: 主世界按区块租地：区块地图、租地、续租、自动续费、退租、传送
+    usage: /land [map|rent|info|renew|auto|unrent|tp]（详见 /land 不带参数的帮助）
     permission: mcagora.land
   shop:
     description: 系统商店：浏览购买、出售物品（60% 价差）
