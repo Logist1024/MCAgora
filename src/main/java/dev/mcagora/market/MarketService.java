@@ -8,6 +8,7 @@ import dev.mcagora.db.Database;
 import dev.mcagora.db.WriteQueue;
 import dev.mcagora.economy.Ledger;
 import dev.mcagora.economy.TradeFeeMath;
+import dev.mcagora.task.TaskService;
 import dev.mcagora.util.Ids;
 import dev.mcagora.util.Money;
 import dev.mcagora.util.Result;
@@ -33,9 +34,12 @@ import java.util.function.Supplier;
  */
 public final class MarketService {
 
+    /** buyerTasks/sellerTasks：本次成交让买家/卖家"刚刚完成"的任务（供上层发聊天提示，D-034）。 */
     public record BuyResult(long listingId, long paidCents, long sellerNetCents,
                             long baseTaxCents, long guildFeeCents,
-                            UUID seller, String sellerName) {}
+                            UUID seller, String sellerName,
+                            TaskService.ProgressOutcome buyerTasks,
+                            TaskService.ProgressOutcome sellerTasks) {}
     public record ListResult(long listingId, long expireAt) {}
 
     private final Database db;
@@ -46,9 +50,10 @@ public final class MarketService {
     /** 成交后驱动交易任务（买家/卖家双向进度）；P3 装配时注入，测试中可为 null。 */
     private final TradeProgressHook tradeHook;
 
-    /** 交易任务回调（事务内调用）：arguments (conn, buyer, seller, now)。 */
+    /** 交易任务回调（事务内调用）：arguments (conn, buyer, seller, now)；返回双方本次刚完成的任务。 */
     public interface TradeProgressHook {
-        void onTrade(Connection conn, UUID buyer, UUID seller, long now) throws SQLException;
+        TaskService.TradeOutcome onTrade(Connection conn, UUID buyer, UUID seller, long now)
+                throws SQLException;
     }
 
     /** ACTIVE 挂单缓存（仅队列线程 COMMIT 后更新）。 */
@@ -212,16 +217,15 @@ public final class MarketService {
             DeliveryService.enqueue(conn, buyer, row.itemBytes, row.itemName, row.quantity,
                     DeliveryService.REASON_MARKET_PURCHASE, now);
             // 交易类任务进度（买家/卖家双向；对手方当日去重、自买无成交）
-            if (tradeHook != null) {
-                tradeHook.onTrade(conn, buyer, seller, now);
-            }
+            TaskService.TradeOutcome tradeTasks = tradeHook == null ? null : tradeHook.onTrade(conn, buyer, seller, now);
+            if (tradeTasks == null) tradeTasks = TaskService.TradeOutcome.NONE;
             // 余额补丁在提交后回填（缓存只在 COMMIT 成功后更新）
             balancePatches.put(buyer, Ledger.balanceOf(conn, buyer));
             balancePatches.put(seller, Ledger.balanceOf(conn, seller));
             active.remove(listingId);
             return Result.success(new BuyResult(listingId, total, breakdown.sellerNetCents(),
                     breakdown.baseTaxCents(), breakdown.guildFeeCents(),
-                    seller, nameOf(conn, seller)));
+                    seller, nameOf(conn, seller), tradeTasks.buyer(), tradeTasks.seller()));
         });
     }
 

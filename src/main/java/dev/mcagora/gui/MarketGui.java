@@ -71,8 +71,7 @@ public final class MarketGui {
                     + " &7× " + v.quantity() + " = &6" + Money.format(v.totalCents())));
             lore.add(color("&7编号：#" + v.id()));
             lore.add(color("&e点击购买"));
-            inv.setItem(i, MenuHolder.button(plugin, displayItem(plugin, v),
-                    "buy:" + v.id(), color("&f" + v.itemName()), lore));
+            inv.setItem(i, listingButton(v, "buy:" + v.id(), lore));
         }
         fillNav(inv, holder, pages);
         viewer.openInventory(inv);
@@ -91,8 +90,7 @@ public final class MarketGui {
         int from = page * perPage;
         for (int i = 0; i < perPage && from + i < mine.size(); i++) {
             ListingView v = mine.get(from + i);
-            inv.setItem(i, MenuHolder.button(plugin, displayItem(plugin, v),
-                    "cancel:" + v.id(), color("&f" + v.itemName()),
+            inv.setItem(i, listingButton(v, "cancel:" + v.id(),
                     List.of(color("&7单价：&e" + Money.format(v.unitPriceCents()) + " × " + v.quantity()),
                             color("&7编号：#" + v.id()), color("&c点击取消（免费，物品退还邮箱）"))));
         }
@@ -113,8 +111,7 @@ public final class MarketGui {
         Inventory inv = Bukkit.createInventory(holder, 27,
                 color("&8确认购买 &7#" + listingId));
         holder.bindInventory(inv);
-        inv.setItem(4, MenuHolder.button(plugin, displayItem(plugin, v),
-                "noop", color("&f" + v.itemName()),
+        inv.setItem(4, listingButton(v, "noop",
                 List.of(color("&7卖家：&f" + v.sellerName()),
                         color("&7总价：&6" + Money.format(v.totalCents())
                                 + " &7(" + Money.format(v.unitPriceCents()) + " × " + v.quantity() + ")"),
@@ -146,9 +143,17 @@ public final class MarketGui {
                 color("&c关闭"), List.of()));
     }
 
-    private static ItemStack displayItem(McAgoraPlugin plugin, ListingView v) {
+    /**
+     * 挂单展示按钮：原版物品不写显示名，客户端按本地语言显示（D-029）；记录损坏时用屏障方块占位。
+     */
+    private ItemStack listingButton(ListingView v, String action, List<String> lore) {
         ItemStack item = ItemCodec.decode(plugin, v.itemBytes());
-        return item != null ? item : new ItemStack(Material.BARRIER);
+        String name = null;
+        if (item == null) {
+            item = new ItemStack(Material.BARRIER);
+            name = color("&c物品记录损坏 #" + v.id());
+        }
+        return MenuHolder.button(plugin, item, action, name, lore);
     }
 
     // ---------- 路由 ----------

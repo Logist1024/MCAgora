@@ -235,6 +235,7 @@ public final class LandMapPanel {
                     plugin.messages().send(player, "land.info-line",
                             GridMath.cxOf(plotId), GridMath.czOf(plotId),
                             "PREMIUM".equals(lease.tier()) ? "高级" : "普通",
+                            Money.format(rentPerDay(lease)),
                             owner == null ? "?" : owner.name());
                 }
             }

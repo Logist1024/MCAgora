@@ -2,12 +2,11 @@ package dev.mcagora.land;
 
 import dev.mcagora.McAgoraPlugin;
 import dev.mcagora.cache.Views.GuildSnapshot;
-import dev.mcagora.util.DayKey;
-import dev.mcagora.util.Money;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 领地通知派发（§5.5/§8.8，决策 D-010）：日结事务提交后、主线程上把新增通知
@@ -23,33 +22,60 @@ public final class LandNotifier {
         for (LandService.LandNotice n : notices) {
             GuildSnapshot guild = plugin.cache().guild(n.guildId());
             if (guild == null) continue; // 已解散公会不再推送
-            String msg = plugin.messages().prefix() + render(plugin, n);
-            if (msg == null) continue;
-            for (java.util.UUID member : guild.members().keySet()) {
+            LeaseView lease = n.plotId() >= 0 ? plugin.land().lease(n.plotId()) : null;
+            Rendered rendered = renderNotice(n.kind(), n.plotId(), lease, sustainDays(plugin, lease));
+            if (rendered == null) continue; // 未知种类/快照缺失：宁可不发，也不发残缺文案
+            String msg = plugin.messages().prefix()
+                    + plugin.messages().raw(rendered.key(), rendered.args().toArray());
+            for (UUID member : guild.members().keySet()) {
                 Player p = Bukkit.getPlayer(member);
                 if (p != null) p.sendMessage(msg);
             }
         }
     }
 
-    /** kind → 文案与参数（需要租约快照；地块已被删行时跳过）。 */
-    private static String render(McAgoraPlugin plugin, LandService.LandNotice n) {
-        LeaseView lease = plugin.land().lease(n.plotId());
-        if (lease == null) return null;
-        String pos = "(" + lease.cx() + ", " + lease.cz() + ")";
-        switch (n.kind()) {
+    /** 自动续费模式下资金池可支撑的天数（§8.8；无租约/无租金为 0）。 */
+    private static long sustainDays(McAgoraPlugin plugin, LeaseView lease) {
+        if (lease == null) return 0;
+        GuildSnapshot owner = plugin.cache().guild(lease.guildId());
+        long fund = owner == null ? 0 : owner.fundCents();
+        long rent = plugin.land().dailyRentOfGuild(lease.guildId());
+        return rent <= 0 ? 0 : fund / rent;
+    }
+
+    /** 渲染结果：文案键 + 按序实参（与 messages.yml 占位符一一对应，见 LandNotifierRenderTest）。 */
+    public record Rendered(String key, List<Object> args) {}
+
+    /** 通知种类前缀：kind 以 "前缀:地块" 编码（"LAND_RELEASE:130" → "LAND_RELEASE:"）。 */
+    public static String kindBase(String kind) {
+        int idx = kind.indexOf(':');
+        return idx >= 0 ? kind.substring(0, idx + 1) : kind;
+    }
+
+    /**
+     * 纯渲染（无 Bukkit，可单测）：种类 + 地块编号 + 租约快照 → 文案键与实参；未知种类返回 null。
+     * 坐标取自地块编号（释放通知发出时租约行可能已删除，不能依赖快照）。
+     */
+    public static Rendered renderNotice(String kind, int plotId, LeaseView lease, long sustainDays) {
+        if (plotId < 0) return null;
+        int cx = GridMath.cxOf(plotId);
+        int cz = GridMath.czOf(plotId);
+        switch (kindBase(kind)) {
             case LandService.NOTIFY_EXPIRE_2 -> {
-                return expireRender(plugin, lease, pos, 2);
+                return expireNotice(lease, cx, cz, 2, sustainDays);
             }
             case LandService.NOTIFY_EXPIRE_1 -> {
-                return expireRender(plugin, lease, pos, 1);
+                return expireNotice(lease, cx, cz, 1, sustainDays);
             }
             case LandService.NOTIFY_GRACE -> {
-                return plugin.messages().raw("land.notify-grace", pos,
-                        lease.graceUntilDay() == null ? "?" : lease.graceUntilDay());
+                if (lease == null) return null;
+                String until = lease.graceUntilDay() == null ? "?" : lease.graceUntilDay();
+                // 已关自动续费的租约不会自动重试扣费，文案不能说"每日自动重试"
+                return new Rendered(lease.autoRenew() ? "land.notify-grace" : "land.notify-grace-manual",
+                        List.<Object>of(cx, cz, until));
             }
             case LandService.NOTIFY_RELEASE -> {
-                return plugin.messages().raw("land.notify-release", pos);
+                return new Rendered("land.notify-release", List.<Object>of(cx, cz));
             }
             default -> {
                 return null;
@@ -58,15 +84,13 @@ public final class LandNotifier {
     }
 
     /** 到期/余额可支撑预警（自动续费模式 = 资金可支撑天数，§8.8）。 */
-    private static String expireRender(McAgoraPlugin plugin, LeaseView lease, String pos, int days) {
+    private static Rendered expireNotice(LeaseView lease, int cx, int cz, int days, long sustainDays) {
+        if (lease == null) return null;
         if (lease.autoRenew()) {
-            long fund = plugin.cache().guild(lease.guildId()) == null
-                    ? 0 : plugin.cache().guild(lease.guildId()).fundCents();
-            long rent = plugin.land().dailyRentOfGuild(lease.guildId());
-            long sustain = rent <= 0 ? 0 : fund / rent;
-            return plugin.messages().raw("land.notify-expire-auto", pos, days,
-                    lease.paidUntilDay(), sustain);
+            return new Rendered("land.notify-expire-auto",
+                    List.<Object>of(cx, cz, days, lease.paidUntilDay(), sustainDays));
         }
-        return plugin.messages().raw("land.notify-expire-manual", pos, days, lease.paidUntilDay());
+        return new Rendered("land.notify-expire-manual",
+                List.<Object>of(cx, cz, days, lease.paidUntilDay()));
     }
 }

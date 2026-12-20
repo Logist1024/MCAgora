@@ -43,6 +43,8 @@ public final class LandService {
     public record LandNotice(int guildId, int plotId, String kind, String day) {}
     public record SettlementReport(int leasesProcessed, List<LandNotice> notices,
                                    List<Integer> plotsToClear) {}
+    /** 管理员强制释放的结果：地块编号 + 待派发的通知（释放通知与日结释放同一种类）。 */
+    public record AdminRelease(int plotId, List<LandNotice> notices) {}
     public record RentResult(int plotId, String tier, int days, long paidCents,
                              String paidUntilDay) {}
 
@@ -374,8 +376,11 @@ public final class LandService {
         }).thenApply(r -> r.ok ? r.value : List.<Integer>of());
     }
 
-    /** 管理员强制释放单个地块（§3.10 扩展）：置 RELEASING，待上层清容器后 completeRelease。 */
-    public CompletableFuture<Result<Integer>> releaseByAdmin(int plotId, String actor, long now) {
+    /**
+     * 管理员强制释放单个地块（§3.10 扩展）：置 RELEASING，待上层清容器后 completeRelease。
+     * 释放通知随结果返回，由命令层派发给公会成员——与日结触发的释放同一文案（原先通知生成后被丢弃，成员无感知，D-033）。
+     */
+    public CompletableFuture<Result<AdminRelease>> releaseByAdmin(int plotId, String actor, long now) {
         return submitLandTx(conn -> {
             LeaseRow lease = leaseRow(conn, plotId);
             if (lease == null) return Result.fail("land.plot-free");
@@ -386,7 +391,7 @@ public final class LandService {
             AuditLog.write(conn, now, actor, AuditLog.GADMIN_LAND_RELEASE, null,
                     "plot:" + plotId, "guild=" + lease.guildId + " tier=" + lease.tier);
             patchCacheInTx(conn, plotId);
-            return Result.success(plotId);
+            return Result.success(new AdminRelease(plotId, List.copyOf(notices)));
         });
     }
 

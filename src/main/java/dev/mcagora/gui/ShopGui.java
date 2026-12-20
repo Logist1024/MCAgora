@@ -92,8 +92,9 @@ public final class ShopGui {
                     ? "&7卖价：&e" + Money.format(sell) + " &7(60% 规则)"
                     : "&c不可出售给商店"));
             lore.add(color("&e点击购买 1 件 &7| 潜行点击 &e16 件"));
+            // 原版商品不写显示名，客户端按本地语言显示商品名（D-029）
             inv.setItem(i, MenuHolder.button(plugin, new ItemStack(e.material()),
-                    "buy:" + e.material().name(), nameOf(e.material()), lore));
+                    "buy:" + e.material().name(), null, lore));
         }
         inv.setItem(45, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "back",
                 color("&7分类"), List.of()));
@@ -123,7 +124,10 @@ public final class ShopGui {
             case "back" -> open(player, null, 0);
             case "prev" -> open(player, holder.category, holder.page - 1);
             case "next" -> open(player, holder.category, holder.page + 1);
-            case "sellhint" -> player.closeInventory();
+            case "sellhint" -> {
+                player.closeInventory();
+                plugin.messages().send(player, "shop.sell-hint");
+            }
             default -> {
                 if (a.startsWith("cat:")) {
                     open(player, a.substring(4), 0);
@@ -136,10 +140,6 @@ public final class ShopGui {
                 }
             }
         }
-    }
-
-    private String nameOf(Material mat) {
-        return color("&f" + dev.mcagora.market.ItemCodec.friendly(mat));
     }
 
     private String color(String s) {

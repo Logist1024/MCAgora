@@ -65,7 +65,8 @@ public final class DeliveryFlow {
             plugin.delivery().overflow(row.owner(), row.itemBytes(), row.itemName(),
                     remaining, reason, now);
             if (online) {
-                plugin.messages().send(p, "mail.overflow-notice", remaining, row.itemName());
+                plugin.messages().send(p, "mail.overflow-notice", remaining,
+                        ItemCodec.ItemName.of(item));
             }
         }
     }
@@ -97,7 +98,8 @@ public final class DeliveryFlow {
                     remaining, row.reason() + "/INVENTORY_FULL", System.currentTimeMillis());
             plugin.messages().send(player, "mail.claim-partial", given, remaining);
         } else {
-            plugin.messages().send(player, "mail.claim-ok", row.itemName(), row.quantity());
+            plugin.messages().send(player, "mail.claim-ok", ItemCodec.ItemName.of(item),
+                    row.quantity());
         }
     }
 }

@@ -107,6 +107,8 @@ public final class GuildService {
         return queue.submitTx(conn -> {
             if (!Ledger.accountExists(conn, leaderUuid)) return Result.fail("guild.target-unknown");
             if (guildExistsByNameOrTag(conn, name, tag)) return Result.fail("guild.name-taken");
+            // 老版本解散的公会没改占位名、还占着唯一键：先让它让位（D-032）
+            tombstoneHolders(conn, name, tag);
             String inGuild = guildNameOfMember(conn, leaderUuid);
             if (inGuild != null) return Result.fail("guild.leader-in-guild", inGuild);
 
@@ -170,11 +172,14 @@ public final class GuildService {
                 }
             }
             List<UUID> memberIds = new ArrayList<>(snap.members().keySet());
+            // 资金池已全额退还会长，行上一并清零（已解散公会不留账面余额，D-032）
             try (PreparedStatement ps = conn.prepareStatement(
-                    "UPDATE guilds SET dissolved=1 WHERE id=?")) {
+                    "UPDATE guilds SET dissolved=1, fund_cents=0 WHERE id=?")) {
                 ps.setInt(1, guildId);
                 ps.executeUpdate();
             }
+            // 解散即释放名字/标签（D-032）：这一行改用占位名，原名和标签留给新公会
+            renameToTombstone(conn, guildId, snap.name(), snap.tag());
             try (PreparedStatement ps = conn.prepareStatement(
                     "DELETE FROM guild_members WHERE guild_id=?")) {
                 ps.setInt(1, guildId);
@@ -652,15 +657,71 @@ public final class GuildService {
         }
     }
 
+    /** 名字/标签唯一性只看未解散的公会：解散即释放，名字和标签可被新公会重新使用（D-032）。 */
     private static boolean guildExistsByNameOrTag(Connection conn, String name, String tag) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT 1 FROM guilds WHERE name=? COLLATE NOCASE OR tag=? COLLATE NOCASE")) {
+                "SELECT 1 FROM guilds WHERE (name=? COLLATE NOCASE OR tag=? COLLATE NOCASE) AND dissolved=0")) {
             ps.setString(1, name);
             ps.setString(2, tag);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
             }
         }
+    }
+
+    // ---------- 解散后的占位名（D-032） ----------
+    // guilds.name / tag 是全表唯一约束（含已解散的行），而迁移约定只增不改、不能重建表，
+    // 所以"释放名字"的做法是把已解散的那一行改成占位名（原名#编号），原名和标签留给新公会。
+    // 原名在审计日志（GUILD_DISSOLVE）和公会编号里都查得到。
+
+    /**
+     * 把一行公会记录的名字、标签改成占位名。
+     *
+     * @return 该行新的占位名
+     */
+    private static String renameToTombstone(Connection conn, int guildId, String name, String tag)
+            throws SQLException {
+        String deadName = tombstone(conn, "name", name, guildId);
+        String deadTag = tombstone(conn, "tag", tag, guildId);
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE guilds SET name=?, tag=? WHERE id=?")) {
+            ps.setString(1, deadName);
+            ps.setString(2, deadTag);
+            ps.setInt(3, guildId);
+            ps.executeUpdate();
+        }
+        return deadName;
+    }
+
+    /** 占位名 = 原名 + "#" + 公会编号；万一已被占用（有人恰好取了这个名）就再追加 "#" 直到不冲突。 */
+    private static String tombstone(Connection conn, String column, String value, int guildId)
+            throws SQLException {
+        String candidate = value + "#" + guildId;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT 1 FROM guilds WHERE " + column + "=? COLLATE NOCASE")) {
+            while (true) {
+                ps.setString(1, candidate);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) return candidate;
+                }
+                candidate += "#";
+            }
+        }
+    }
+
+    /** 新公会要用的名字/标签若被已解散的旧行占着，让这些行改用占位名（列限定与新行会撞的唯一键一致）。 */
+    private static void tombstoneHolders(Connection conn, String name, String tag) throws SQLException {
+        List<String[]> holders = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT id, name, tag FROM guilds WHERE dissolved=1 "
+                        + "AND (name=? COLLATE NOCASE OR tag=? COLLATE NOCASE)")) {
+            ps.setString(1, name);
+            ps.setString(2, tag);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) holders.add(new String[]{rs.getString(1), rs.getString(2), rs.getString(3)});
+            }
+        }
+        for (String[] h : holders) renameToTombstone(conn, Integer.parseInt(h[0]), h[1], h[2]);
     }
 
     private static String guildNameOfMember(Connection conn, UUID uuid) throws SQLException {

@@ -48,7 +48,12 @@ public final class MailGui {
                     for (DeliveryService.ItemRow row : rows) {
                         if (i >= 45) break;
                         ItemStack item = ItemCodec.decode(plugin, row.itemBytes());
-                        if (item == null) item = new ItemStack(Material.BARRIER);
+                        // 原版物品不写显示名，客户端按本地语言显示（D-029）；损坏记录用屏障方块占位
+                        String name = null;
+                        if (item == null) {
+                            item = new ItemStack(Material.BARRIER);
+                            name = color("&c物品记录损坏 #" + row.id());
+                        }
                         List<String> lore;
                         if (row.quantity() > 1) {
                             lore = List.of(color("&7数量：&e" + row.quantity()),
@@ -59,7 +64,7 @@ public final class MailGui {
                                     color("&e点击领取"));
                         }
                         inv.setItem(i, MenuHolder.button(plugin, item,
-                                "claim:" + row.id(), color("&f" + row.itemName()), lore));
+                                "claim:" + row.id(), name, lore));
                         i++;
                     }
                     viewer.getOpenInventory().getTopInventory().setItem(45,

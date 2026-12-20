@@ -135,7 +135,7 @@ public final class ShopCommand implements TabExecutor {
                 return;
             }
             plugin.messages().send(player, "shop.buy-ok", qty,
-                    dev.mcagora.market.ItemCodec.friendly(entry.material()), Money.format(cost));
+                    dev.mcagora.market.ItemCodec.ItemName.of(entry.material()), Money.format(cost));
             dev.mcagora.market.DeliveryFlow.pump(plugin);
         }));
     }
@@ -158,7 +158,7 @@ public final class ShopCommand implements TabExecutor {
         }
         if (!entry.sellable()) {
             plugin.messages().send(player, "shop.not-sellable",
-                    dev.mcagora.market.ItemCodec.friendly(entry.material()));
+                    dev.mcagora.market.ItemCodec.ItemName.of(entry.material()));
             return;
         }
         long sellUnit = entry.sellCents(plugin.config().market().shopSellRate());
@@ -173,7 +173,7 @@ public final class ShopCommand implements TabExecutor {
         int qty = Math.min(have, wantQty);
         if (qty <= 0) {
             plugin.messages().send(player, "shop.none-to-sell",
-                    dev.mcagora.market.ItemCodec.friendly(entry.material()));
+                    dev.mcagora.market.ItemCodec.ItemName.of(entry.material()));
             return;
         }
         int removed = 0;
@@ -219,7 +219,7 @@ public final class ShopCommand implements TabExecutor {
                         u.uuid, acc.name(), newBalance, acc.lastSeen()));
             }
             plugin.messages().send(player, "shop.sell-ok", removedF,
-                    dev.mcagora.market.ItemCodec.friendly(entry.material()),
+                    dev.mcagora.market.ItemCodec.ItemName.of(entry.material()),
                     Money.format(incomeF), Money.format(newBalance));
         }));
     }

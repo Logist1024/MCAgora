@@ -179,7 +179,7 @@ public final class GAdminCommand implements TabExecutor {
             plugin.messages().send(sender, "guild.guild-not-found");
             return;
         }
-        plugin.messages().send(sender, "guild.info-header", snap.name());
+        plugin.messages().send(sender, "guild.info-header", snap.name(), snap.tag());
         plugin.messages().send(sender, "guild.info-line", nameOf(snap.leaderUuid()),
                 snap.memberCount(), plugin.config().rules().maxMembers(),
                 Money.format(snap.fundCents()));
@@ -283,7 +283,9 @@ public final class GAdminCommand implements TabExecutor {
                         return;
                     }
                     plugin.messages().send(sender, "land.gadmin-release-done", cx, cz);
-                    dev.mcagora.land.LandReleaseFlow.clearAndComplete(plugin, plotId);
+                    // 与日结释放同一文案，发给公会在线成员（D-033）
+                    dev.mcagora.land.LandNotifier.dispatch(plugin, r.value.notices());
+                    dev.mcagora.land.LandReleaseFlow.clearAndComplete(plugin, r.value.plotId());
                 }));
     }
 

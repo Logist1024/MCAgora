@@ -114,7 +114,7 @@ public final class GuildCommand implements TabExecutor {
         GuildSnapshot snap = requireGuild(player);
         if (snap == null) return;
         String leaderName = nameOf(snap.leaderUuid());
-        plugin.messages().send(player, "guild.info-header", snap.name());
+        plugin.messages().send(player, "guild.info-header", snap.name(), snap.tag());
         plugin.messages().send(player, "guild.info-line", leaderName,
                 snap.memberCount(), plugin.config().rules().maxMembers(),
                 Money.format(snap.fundCents()));
@@ -217,7 +217,8 @@ public final class GuildCommand implements TabExecutor {
                         return;
                     }
                     plugin.messages().send(player, "guild.invite-accepted",
-                            r.value.guildName(), r.value.memberCount());
+                            r.value.guildName(), r.value.memberCount(),
+                            plugin.config().rules().maxMembers());
                     broadcastToGuild(r.value.guildName(), "guild.invite-accepted-broadcast",
                             player.getName());
                 }));

@@ -86,7 +86,7 @@ public final class ItemCodec {
         }
     }
 
-    /** 物品展示名（落库快照/网页列表用）。 */
+    /** 物品展示名（落库快照/网页列表用；玩家可见的名字用 {@link ItemName}）。 */
     public static String nameOf(ItemStack item) {
         if (item.hasItemMeta() && item.getItemMeta().hasDisplayName()) {
             return item.getItemMeta().getDisplayName();
@@ -103,5 +103,32 @@ public final class ItemCodec {
             sb.append(Character.toUpperCase(p.charAt(0))).append(p.substring(1)).append(' ');
         }
         return sb.toString().trim();
+    }
+
+    /**
+     * 玩家可见物品名（D-029）：有自定义名用原文；原版物品不写死名字，交由客户端按本地语言渲染
+     * （translationKey）。text 始终是可用于控制台/落库的纯文本。
+     */
+    public record ItemName(String text, String translationKey) {
+
+        /** 物品实例：自定义名优先，否则按本地化键交给客户端。 */
+        public static ItemName of(ItemStack item) {
+            if (item.hasItemMeta()) {
+                ItemMeta meta = item.getItemMeta();
+                if (meta.hasDisplayName()) return new ItemName(meta.getDisplayName(), null);
+                if (meta.hasItemName()) return new ItemName(meta.getItemName(), null);
+            }
+            return new ItemName(friendly(item.getType()), item.getTranslationKey());
+        }
+
+        /** 按材质（商店目录商品）：原版物品，按本地化键交给客户端。 */
+        public static ItemName of(org.bukkit.Material mat) {
+            return new ItemName(friendly(mat), mat.getTranslationKey());
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
     }
 }

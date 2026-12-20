@@ -46,8 +46,11 @@ public final class DailyCommand implements TabExecutor {
                         if (t != null) plugin.getLogger().warning("[checkin] " + t);
                         return;
                     }
+                    // 连签天数与连签奖励读配置，不再写死在文案里（D-035）
+                    var rules = plugin.config().market();
                     plugin.messages().send(player, "daily.checkin-ok",
-                            Money.format(r.value.rewardCents()), r.value.streak());
+                            Money.format(r.value.rewardCents()), r.value.streak(),
+                            rules.checkinStreakDays(), Money.format(rules.checkinStreakCents()));
                 }));
     }
 

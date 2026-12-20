@@ -164,6 +164,7 @@ land:
   notify-expire-manual: "&c⚠ 地块 (%cx%, %cz%) 租约将于 %days% 天后到期（%until%），请及时续租或安排清空箱子。"
   notify-expire-auto: "&c⚠ 地块 (%cx%, %cz%) %days% 天后进入自动续费（%until%）：资金池余额可支撑 &e%sustain% 天&c。"
   notify-grace: "&c⚠ 地块 (%cx%, %cz%) 已进入宽限期！&e%grace% 前 &c每日自动重试扣费（或手动 /land renew 续租），逾期释放并清空箱子。"
+  notify-grace-manual: "&c⚠ 地块 (%cx%, %cz%) 已进入宽限期！该地块未开启自动续费、不会自动扣费，&e%grace% 前 &c请 /land renew 手动续租，逾期释放并清空箱子。"
   notify-release: "&c⚠ 地块 (%cx%, %cz%) 已释放，容器连同物品已清空（建筑保留）。"
   login-summary-header: "&e[领地提醒] 你的公会有以下租务动态："
   login-summary-line: "&7- (%cx%,%cz%) %state%"
@@ -182,6 +183,7 @@ shop:
   hand-empty: "&c手上没有物品。"
   buy-ok: "&a已购买 %qty% × %item%，支付 &e%amount%&a，物品已放入背包（满则进邮箱）。"
   sell-ok: "&a已出售 %qty% × %item%，收入 &e%amount%&a，余额 &e%balance%"
+  sell-hint: "&e出售给商店：&f/shop sell hand &7（卖出手上那种物品的全部）&e｜&f/shop sell <物品> [数量]"
 
 market:
   usage: "&c用法：/market（浏览）| /market sell <单价> [数量=整组]（手持上架）| /market buy <编号> | /market cancel <编号> | /market mine"
@@ -212,11 +214,13 @@ mail:
   claim-all-done: "&a已领取 &e%count% &a件邮箱物品。"
 
 daily:
-  checkin-ok: "&a签到成功！获得 &e%reward% &a金币，连签 &e%streak% &a天（第 7 天 100 金币）。"
+  checkin-ok: "&a签到成功！获得 &e%reward% &a金币，连签 &e%streak% &a天（连签 %days% 天可得 %bonus% 金币）。"
   already-checked: "&7今天已经签到过了。"
 
 tasks:
   gui-title: "&8每日任务"
+  done: "&a任务完成：%task% &a，奖励 &e%reward% 金币&a已入账。"
+  all-done: "&6今日任务全部完成！额外奖励 &e%bonus% 金币&a已入账。"
 
 special:
   unknown-item: "&c没有这件特殊物品：%item%"

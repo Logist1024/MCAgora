@@ -206,7 +206,7 @@ public final class PluginWebApi implements WebServer.WebApi {
         for (ListingView v : plugin.market().listingsOf(player)) {
             JsonObject l = new JsonObject();
             l.addProperty("id", v.id());
-            l.addProperty("item", v.itemName());
+            l.addProperty("item", plugin.itemNames().ofStored(v.itemName()));
             l.addProperty("qty", v.quantity());
             l.addProperty("unitPrice", v.unitPriceCents());
             listings.add(l);
@@ -245,7 +245,7 @@ public final class PluginWebApi implements WebServer.WebApi {
         for (dev.mcagora.shop.ShopCatalog.Entry e : plugin.shopCatalog().all()) {
             JsonObject o = new JsonObject();
             o.addProperty("material", e.material().name());
-            o.addProperty("name", ItemCodec.friendly(e.material()));
+            o.addProperty("name", plugin.itemNames().of(e.material()));
             o.addProperty("buy", e.buyCents());
             o.addProperty("sell", e.sellCents(rate));
             o.addProperty("sellable", e.sellable());
@@ -271,7 +271,7 @@ public final class PluginWebApi implements WebServer.WebApi {
         for (ListingView v : plugin.market().activeListings()) {
             JsonObject o = new JsonObject();
             o.addProperty("id", v.id());
-            o.addProperty("item", v.itemName());
+            o.addProperty("item", plugin.itemNames().ofStored(v.itemName()));
             o.addProperty("qty", v.quantity());
             o.addProperty("unitPrice", v.unitPriceCents());
             o.addProperty("total", v.totalCents());
@@ -627,7 +627,18 @@ public final class PluginWebApi implements WebServer.WebApi {
                 long id = longv(body, "id");
                 plugin.market().buy(p, id, now).whenComplete((r, t) -> {
                     respondResult(respond, r, t, "listing", String.valueOf(id));
-                    plugin.scheduler().sync(() -> dev.mcagora.market.DeliveryFlow.pump(plugin));
+                    plugin.scheduler().sync(() -> {
+                        dev.mcagora.market.DeliveryFlow.pump(plugin);
+                        // 交易类任务刚完成时提示买卖双方（与游戏内购买一致，D-034）
+                        if (t == null && r != null && r.ok) {
+                            dev.mcagora.market.MarketService.BuyResult b = r.value;
+                            plugin.taskProgress().tellOutcome(p, b.buyerTasks());
+                            org.bukkit.entity.Player seller = org.bukkit.Bukkit.getPlayer(b.seller());
+                            if (seller != null) {
+                                plugin.taskProgress().tellOutcome(seller.getUniqueId(), b.sellerTasks());
+                            }
+                        }
+                    });
                 });
             }
             case "cancel" -> {

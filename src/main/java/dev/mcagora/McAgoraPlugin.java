@@ -20,7 +20,6 @@ import dev.mcagora.db.WriteQueue;
 import dev.mcagora.economy.CoinItem;
 import dev.mcagora.economy.Ledger;
 import dev.mcagora.guild.GuildService;
-import dev.mcagora.gui.GuildGuiListener;
 import dev.mcagora.gui.GuildPanel;
 import dev.mcagora.gui.LandMapPanel;
 import dev.mcagora.gui.MailGui;
@@ -65,6 +64,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 
 /**
  * McAgora — 公会 + 货币基座（P1）+ 领地（P2）+ 商店/市场/任务/邮箱（P3）。
@@ -88,6 +88,7 @@ public final class McAgoraPlugin extends JavaPlugin {
     private DailyService daily;
     private volatile ShopCatalog shopCatalog;
     private volatile SpecialCatalog specialCatalog;
+    private volatile dev.mcagora.market.ItemNames itemNames;
     private SpecialItemService specials;
     private TokenService webTokens;
     private WebSupport.SessionManager webSessions;
@@ -138,10 +139,10 @@ public final class McAgoraPlugin extends JavaPlugin {
     public void onEnable() {
         if (!getDataFolder().exists()) getDataFolder().mkdirs();
         saveDefaultConfig();
-        File messagesFile = new File(getDataFolder(), "messages.yml");
-        if (!messagesFile.exists()) saveResource("messages.yml", false);
+        syncConfig("config.yml");
         reloadConfig();
         config = PluginConfig.load(this);
+        syncConfig("messages.yml");
         messages = Messages.load(this);
         cache = new DataCache();
         prompts = new Prompts();
@@ -233,6 +234,7 @@ public final class McAgoraPlugin extends JavaPlugin {
             return;
         }
         shopCatalog = loadShopCatalog();
+        itemNames = loadItemNames();
 
         guildCommand = new GuildCommand(this);
         balanceCommand = new BalanceCommand(this);
@@ -280,7 +282,6 @@ public final class McAgoraPlugin extends JavaPlugin {
                 () -> config.web().modules());
         startWeb(webApi);
 
-        getServer().getPluginManager().registerEvents(new GuildGuiListener(this), this);
         getServer().getPluginManager().registerEvents(new MenuListener(this), this);
         getServer().getPluginManager().registerEvents(new dev.mcagora.land.LandListener(this), this);
         taskProgress = new TaskProgressListener(this);
@@ -342,15 +343,49 @@ public final class McAgoraPlugin extends JavaPlugin {
         getLogger().info("McAgora disabled");
     }
 
-    /** /gadmin reload：重读 config.yml、messages.yml 与 shop.yml（数据库内数据不变）。 */
+    /** /gadmin reload：重读 config.yml、messages.yml、shop.yml、special-items.yml、item-names.yml（数据库内数据不变）。 */
     public void reloadAll() {
+        syncConfig("config.yml");
         reloadConfig();
         config = PluginConfig.load(this);
+        syncConfig("messages.yml");
         messages.reload();
         shopCatalog = loadShopCatalog();
+        specialCatalog = loadSpecialCatalog();
+        itemNames = loadItemNames();
     }
 
-    /** 商店目录加载：数据目录 shop.yml 优先，缺省从 jar 提取（§4.2）。 */
+    /**
+     * 配置文件补写缺失键（D-037）：老版本用户的文件缺新键时，按 jar 内默认值补进文件，已有的键不动。
+     * 文件不存在时先整份生成。补写失败不影响运行（缺键仍用内置默认）。
+     */
+    private void syncConfig(String fileName) {
+        File file = new File(getDataFolder(), fileName);
+        if (!file.exists()) saveResource(fileName, false);
+        try (var in = getResource(fileName)) {
+            if (in == null) return;
+            List<String> added = dev.mcagora.config.ConfigSync.mergeMissing(file,
+                    new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            if (!added.isEmpty()) {
+                getLogger().info("[config] " + fileName + " 补写 " + added.size()
+                        + " 个缺失配置项（已有配置未改动）");
+            }
+        } catch (Exception e) {
+            getLogger().warning("[config] " + fileName
+                    + " 缺失配置项补写失败（本次加载可能只使用 jar 内置默认值）: " + e);
+        }
+    }
+
+    /** 物品中文名对照表：数据目录 item-names.yml 优先，缺省从 jar 提取（D-036）。 */
+    private dev.mcagora.market.ItemNames loadItemNames() {
+        syncConfig("item-names.yml");
+        dev.mcagora.market.ItemNames names =
+                dev.mcagora.market.ItemNames.load(new File(getDataFolder(), "item-names.yml"));
+        getLogger().info("[web] 物品中文名对照表 " + names.size() + " 条");
+        return names;
+    }
+
+    /** 商店目录加载：数据目录 shop.yml 优先，缺省从 jar 提取（§4.2）；缺失的新键先补写（D-037）。 */
     private ShopCatalog loadShopCatalog() {
         File file = new File(getDataFolder(), "shop.yml");
         if (!file.exists()) {
@@ -360,6 +395,7 @@ public final class McAgoraPlugin extends JavaPlugin {
                 // 已存在时的竞态
             }
         }
+        syncConfig("shop.yml");
         YamlConfiguration yaml;
         try {
             yaml = YamlConfiguration.loadConfiguration(file);
@@ -385,7 +421,7 @@ public final class McAgoraPlugin extends JavaPlugin {
         return catalog;
     }
 
-    /** 特殊物品目录加载：数据目录 special-items.yml 优先，缺省从 jar 提取（§6/§8.9）。 */
+    /** 特殊物品目录加载：数据目录 special-items.yml 优先，缺省从 jar 提取（§6/§8.9）；缺失的新键先补写（D-037）。 */
     private SpecialCatalog loadSpecialCatalog() {
         File file = new File(getDataFolder(), "special-items.yml");
         if (!file.exists()) {
@@ -394,6 +430,7 @@ public final class McAgoraPlugin extends JavaPlugin {
             } catch (IllegalArgumentException ignored) {
             }
         }
+        syncConfig("special-items.yml");
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
         if (yaml.getConfigurationSection("items") == null) {
             try (var in = getResource("special-items.yml")) {
@@ -475,6 +512,7 @@ public final class McAgoraPlugin extends JavaPlugin {
     public DailyService daily() { return daily; }
     public ShopCatalog shopCatalog() { return shopCatalog; }
     public SpecialCatalog specialCatalog() { return specialCatalog; }
+    public dev.mcagora.market.ItemNames itemNames() { return itemNames; }
     public SpecialItemService specials() { return specials; }
     public SpecialItemListener specialListener() { return specialListener; }
     public TokenService webTokens() { return webTokens; }

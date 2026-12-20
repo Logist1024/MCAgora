@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -144,5 +145,51 @@ class LandReleaseTest {
             assertEquals(1, release);
             assertEquals(1, done);
         }
+    }
+
+    // ---------- 管理员强制释放通知（D-033） ----------
+
+    /** D-033：强制释放与日结释放同一通知——结果带回该地块的释放通知，由命令层发给公会在线成员。 */
+    @Test
+    void adminReleaseReturnsReleaseNotice() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            Setup s = setup(env, 12_000);
+            long now = TestEnv.millis("2026-12-05T13:00");
+            var r = TestEnv.awaitOk(env.land.releaseByAdmin(s.plot(), "admin", now)).value;
+            assertEquals(s.plot(), r.plotId());
+            assertEquals(1, r.notices().size(), "强制释放应带回 1 条释放通知");
+            dev.mcagora.land.LandService.LandNotice n = r.notices().get(0);
+            assertEquals(s.guildId(), n.guildId());
+            assertEquals(s.plot(), n.plotId());
+            assertEquals(dev.mcagora.land.LandService.NOTIFY_RELEASE + s.plot(), n.kind());
+            assertEquals(TestEnv.day(now), n.day());
+            assertEquals(LeaseView.RELEASING, env.land.lease(s.plot()).state());
+            // 通知可渲染为与日结释放相同的文案
+            assertEquals("land.notify-release",
+                    dev.mcagora.land.LandNotifier.renderNotice(n.kind(), n.plotId(), null, 0).key());
+            // 释放中的地块不能重复发起；没有租约的地块失败——都不带通知
+            var again = env.land.releaseByAdmin(s.plot(), "admin", now + 60_000)
+                    .get(5, TimeUnit.SECONDS);
+            assertFalse(again.ok);
+            var none = env.land.releaseByAdmin(5000, "admin", now + 60_000)
+                    .get(5, TimeUnit.SECONDS);
+            assertFalse(none.ok);
+        }
+    }
+
+    /** 命令层真的把通知派发出去：释放成功后、清容器之前，在主线程回调里派发（原先通知生成后被丢弃）。 */
+    @Test
+    void gadminLandReleaseDispatchesNotice() throws Exception {
+        String src = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src", "main", "java", "dev", "mcagora", "command", "GAdminCommand.java"));
+        int at = src.indexOf("private void landRelease(");
+        assertTrue(at >= 0, "扫描器自检失败：landRelease 方法已改名");
+        String body = src.substring(at, src.indexOf("private void landList(", at));
+        int call = body.indexOf("releaseByAdmin(");
+        int clear = body.indexOf("clearAndComplete(");
+        int dispatch = body.indexOf("LandNotifier.dispatch(plugin, r.value.notices())");
+        assertTrue(call >= 0 && clear > call, "扫描器自检失败：landRelease 结构已变");
+        assertTrue(dispatch > call && dispatch < clear,
+                "管理员强制释放后没有把释放通知派发给公会成员");
     }
 }

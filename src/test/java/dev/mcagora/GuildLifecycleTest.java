@@ -191,4 +191,111 @@ class GuildLifecycleTest {
             assertEquals(0, snap.memberFeePermille());
         }
     }
+
+    // ---------- 解散释放名字/标签 + 资金池清零（D-032） ----------
+
+    /** D-032：解散后资金池在行上清零；名字与标签被释放，新公会可以重新使用（不区分大小写）。 */
+    @Test
+    void dissolveReleasesNameTagAndZeroesFund() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            long t = 1000L;
+            UUID first = TestEnv.uuid(1), second = TestEnv.uuid(2);
+            env.seed(first, "first", t);
+            env.seed(second, "second", t);
+            var g = TestEnv.awaitOk(env.guilds.create("admin", "星辰", "STAR", first, t));
+            env.addFunds(first, 700L);
+            TestEnv.awaitOk(env.guilds.donate(g.value.id(), first, 700L, t));
+
+            TestEnv.awaitOk(env.guilds.dissolve(g.value.id(), first.toString(), false, t + 1));
+
+            // 资金池已全额退还给会长（700），行上余额清零
+            assertEquals(700L, env.balanceOf(first));
+            assertEquals(0L, guildNumber(env, g.value.id(), "fund_cents"));
+            assertEquals(1L, guildNumber(env, g.value.id(), "dissolved"));
+            // 已解散的旧行改用占位名，不再占着原名
+            assertEquals("星辰#" + g.value.id(), guildText(env, g.value.id(), "name"));
+            assertEquals("STAR#" + g.value.id(), guildText(env, g.value.id(), "tag"));
+            // 名字、标签已释放：预检不再提示占用，新公会可以用原名、原标签
+            assertFalse(env.guilds.nameOrTagTaken("星辰", "STAR").get());
+            var again = TestEnv.awaitOk(env.guilds.create("admin", "星辰", "star", second, t + 2));
+            assertTrue(again.value.id() != g.value.id(), "应是另一家公会");
+            assertEquals("星辰", env.cache.guild(again.value.id()).name());
+            assertNull(env.cache.guild(g.value.id()));
+        }
+    }
+
+    /** 老版本解散的公会行没改占位名、还占着唯一键：新公会用到这个名字/标签时它让位（D-032）。 */
+    @Test
+    void createFreesNameHeldByLegacyDissolvedRow() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            long t = 1000L;
+            UUID a = TestEnv.uuid(1), b = TestEnv.uuid(2), c = TestEnv.uuid(3);
+            env.seed(a, "a", t);
+            env.seed(b, "b", t);
+            env.seed(c, "c", t);
+            var legacy = TestEnv.awaitOk(env.guilds.create("admin", "TestGuild", "TG", a, t));
+            int legacyId = legacy.value.id();
+            // 模拟老版本留下的已解散行：只打标记、没有占位名（测试服上的历史数据就是这样）
+            env.queue.joinNow(conn -> {
+                try (var ps = conn.prepareStatement("UPDATE guilds SET dissolved=1 WHERE id=?")) {
+                    ps.setInt(1, legacyId);
+                    ps.executeUpdate();
+                }
+                return dev.mcagora.util.Result.success(null);
+            });
+            env.cache.removeGuild(legacyId);
+
+            // 标签被旧解散行占着 → 新公会照常建成
+            var byTag = TestEnv.awaitOk(env.guilds.create("admin", "新公会", "TG", b, t + 1));
+            assertEquals("TG", env.cache.guild(byTag.value.id()).tag());
+            // 名字被旧解散行占着（大小写不同）→ 同样建成
+            var byName = TestEnv.awaitOk(env.guilds.create("admin", "TESTGUILD", "NG", c, t + 2));
+            assertEquals("TESTGUILD", env.cache.guild(byName.value.id()).name());
+            // 旧解散行最终改用占位名
+            assertTrue(guildText(env, legacyId, "name").startsWith("TestGuild#"));
+            assertTrue(guildText(env, legacyId, "tag").startsWith("TG#"));
+        }
+    }
+
+    /** 占位名万一撞上现存公会名（有人恰好取了"原名#编号"）：追加字符避开，解散不会因此失败。 */
+    @Test
+    void dissolveSurvivesTombstoneCollision() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            long t = 1000L;
+            UUID u1 = TestEnv.uuid(1), u2 = TestEnv.uuid(2);
+            env.seed(u1, "u1", t);
+            env.seed(u2, "u2", t);
+            var keeper = TestEnv.awaitOk(env.guilds.create("admin", "旧会#2", "K1", u1, t));
+            var gone = TestEnv.awaitOk(env.guilds.create("admin", "旧会", "G1", u2, t));
+            // 第二家公会的编号是 2，它的占位名"旧会#2"恰好是 keeper 的名字
+            assertEquals(2, gone.value.id());
+            TestEnv.awaitOk(env.guilds.dissolve(gone.value.id(), u2.toString(), false, t + 1));
+            assertEquals("旧会#2#", guildText(env, gone.value.id(), "name"));
+            // 现存公会不受影响
+            assertEquals("旧会#2", env.cache.guild(keeper.value.id()).name());
+            assertEquals("旧会#2", guildText(env, keeper.value.id(), "name"));
+        }
+    }
+
+    private static long guildNumber(TestEnv env, int guildId, String column) throws Exception {
+        return env.queue.joinNow(conn -> {
+            try (var ps = conn.prepareStatement("SELECT " + column + " FROM guilds WHERE id=?")) {
+                ps.setInt(1, guildId);
+                try (var rs = ps.executeQuery()) {
+                    return dev.mcagora.util.Result.success(rs.next() ? rs.getLong(1) : -1L);
+                }
+            }
+        }).value;
+    }
+
+    private static String guildText(TestEnv env, int guildId, String column) throws Exception {
+        return env.queue.joinNow(conn -> {
+            try (var ps = conn.prepareStatement("SELECT " + column + " FROM guilds WHERE id=?")) {
+                ps.setInt(1, guildId);
+                try (var rs = ps.executeQuery()) {
+                    return dev.mcagora.util.Result.success(rs.next() ? rs.getString(1) : null);
+                }
+            }
+        }).value;
+    }
 }

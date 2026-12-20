@@ -58,7 +58,7 @@ public final class BalanceCommand implements TabExecutor {
     private void showBalance(Player player) {
         var acc = plugin.cache().account(player.getUniqueId());
         long balance = acc == null ? 0L : acc.balanceCents();
-        plugin.messages().send(player, "balance.show", "balance", Money.format(balance));
+        plugin.messages().send(player, "balance.show", Money.format(balance));
     }
 
     private void handleDeposit(Player player, String amountArg) {

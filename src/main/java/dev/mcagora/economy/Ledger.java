@@ -142,7 +142,8 @@ public final class Ledger {
                                                     String auditTarget, String detail, String failCode) {
         return queue.submitTx(conn -> {
             if (!tryWithdraw(conn, uuid, cents)) {
-                return Result.fail(failCode, Money.format(balanceOf(conn, uuid)));
+                // 模板占位符顺序：%balance%（当前）→ %amount%（本次所需）
+                return Result.fail(failCode, Money.format(balanceOf(conn, uuid)), Money.format(cents));
             }
             AuditLog.write(conn, now, Ids.fmt(uuid), AuditLog.BALANCE_WITHDRAW,
                     cents, auditTarget, detail);

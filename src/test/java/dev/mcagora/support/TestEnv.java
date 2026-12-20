@@ -120,12 +120,14 @@ public final class TestEnv implements AutoCloseable {
         awaitOk(ledger.touch(uuid, name, now));
     }
 
-    /** 直接加余额（测试预置资金，不经命令层）。 */
+    /** 直接加余额（测试预置资金，不经命令层）；cents=0 时只刷新缓存（账户须已 seed）。 */
     public void addFunds(UUID uuid, long cents) throws Exception {
-        queue.joinNow(conn -> {
-            dev.mcagora.economy.Ledger.addBalance(conn, uuid, cents);
-            return Result.success(null);
-        });
+        if (cents > 0) {
+            queue.joinNow(conn -> {
+                dev.mcagora.economy.Ledger.addBalance(conn, uuid, cents);
+                return Result.success(null);
+            });
+        }
         var acc = cache.account(uuid);
         cache.putAccount(new dev.mcagora.cache.Views.AccountView(
                 uuid, acc == null ? "?" : acc.name(),

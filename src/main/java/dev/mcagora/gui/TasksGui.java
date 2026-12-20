@@ -1,7 +1,7 @@
 package dev.mcagora.gui;
 
 import dev.mcagora.McAgoraPlugin;
-import dev.mcagora.task.DailyService;
+import dev.mcagora.market.MarketRules;
 import dev.mcagora.task.TaskService;
 import dev.mcagora.util.Money;
 import org.bukkit.Bukkit;
@@ -14,7 +14,7 @@ import org.bukkit.inventory.ItemStack;
 
 import java.util.List;
 
-/** 每日任务/签到 GUI（§4.5/§8.6）：3 个任务进度 + 签到按钮 + 在线奖励状态。 */
+/** 每日任务/签到 GUI（§4.5/§8.6）：3 个任务进度 + 签到按钮 + 在线奖励状态。界面上的数值跟随配置（D-035）。 */
 public final class TasksGui {
 
     private final McAgoraPlugin plugin;
@@ -37,14 +37,16 @@ public final class TasksGui {
     }
 
     public void open(Player viewer) {
+        MarketRules rules = plugin.config().market();
         TasksHolder holder = new TasksHolder(plugin);
         Inventory inv = Bukkit.createInventory(holder, 27, color("&8每日任务 &7（0 点刷新）"));
         holder.bindInventory(inv);
         inv.setItem(4, MenuHolder.button(plugin, new ItemStack(Material.LIME_CONCRETE),
-                "checkin", color("&e每日签到 &7（连签第 7 天 100 金币）"),
+                "checkin", color(TaskService.checkinLabel(rules.checkinStreakDays(), rules.checkinStreakCents())),
                 List.of(color("&7点击签到；中断连签计数归 1"))));
         inv.setItem(13, MenuHolder.button(plugin, new ItemStack(Material.CLOCK),
-                "refresh", color("&7在线奖励 &e10 金币/30 分钟 &7（日上限 80）"),
+                "refresh", color(TaskService.onlineRewardLabel(rules.onlineRewardCents(),
+                        rules.onlineIntervalSeconds(), rules.onlineDailyCapCents())),
                 List.of(color("&7在线时长自动累计并落库"))));
         inv.setItem(22, MenuHolder.button(plugin, new ItemStack(Material.BARRIER),
                 "close", color("&c关闭"), List.of()));
@@ -60,11 +62,7 @@ public final class TasksGui {
                     List<TaskService.TaskView> list = tasks;
                     for (int i = 0; i < 3 && i < list.size(); i++) {
                         TaskService.TaskView task = list.get(i);
-                        String label = switch (task.type()) {
-                            case "GATHER" -> "采集 " + task.target() + " 个方块";
-                            case "KILL" -> "击杀 " + task.target() + " 只怪物";
-                            default -> "完成 " + task.target() + " 笔市场交易";
-                        };
+                        String label = TaskService.taskLabel(task.type(), task.target());
                         Material mat = switch (task.type()) {
                             case "GATHER" -> Material.IRON_PICKAXE;
                             case "KILL" -> Material.IRON_SWORD;
@@ -80,7 +78,7 @@ public final class TasksGui {
                     boolean all = list.size() == 3 && list.stream().allMatch(TaskService.TaskView::completed);
                     if (all) {
                         top.setItem(15, MenuHolder.button(plugin, new ItemStack(Material.NETHER_STAR),
-                                "noop", color("&a全部完成！已获 &e+50 &a加成"), List.of()));
+                                "noop", color(TaskService.allDoneLabel(rules.bonusAllCents())), List.of()));
                     }
                 }));
     }

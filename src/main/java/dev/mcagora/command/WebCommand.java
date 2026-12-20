@@ -36,9 +36,9 @@ public final class WebCommand implements TabExecutor {
                             plugin.messages().send(player, "error.internal");
                             return;
                         }
-                        plugin.messages().send(player, "web.token-created",
-                                token, plugin.config().web().tokenDays());
-                        plugin.messages().send(player, "web.token-once");
+                        plugin.messages().send(player, "web.token-created", token);
+                        plugin.messages().send(player, "web.token-once",
+                                plugin.config().web().tokenDays());
                         // 旧会话全部失效（新 token 登录后重新建立）
                         plugin.webSessions().revokeAll(player.getUniqueId());
                     }));

@@ -10,6 +10,7 @@ import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -23,7 +24,7 @@ import java.util.UUID;
 
 /**
  * 公会箱子面板（§3.6）：顶部概览、分页成员列表、底部功能按钮；
- * 解散走二次确认屏（§3.3）。全部写操作经服务层串行队列。
+ * 解散走二次确认屏（§3.3）。全部写操作经服务层串行队列；点击由 MenuListener 统一转交 route。
  */
 public final class GuildPanel {
 
@@ -48,10 +49,11 @@ public final class GuildPanel {
         int pages = Math.max(1, (members.size() + MEMBERS_PER_PAGE - 1) / MEMBERS_PER_PAGE);
         int safePage = Math.max(0, Math.min(page, pages - 1));
 
+        GuildMenuHolder holder = new GuildMenuHolder(
+                plugin, GuildMenuHolder.Screen.MAIN, guildId, null, safePage);
         Inventory inv = Bukkit.createInventory(
-                new GuildMenuHolder(GuildMenuHolder.Screen.MAIN, guildId, null, safePage),
-                54, color("&8公会面板 &7- &6" + snap.name()));
-        attach(inv);
+                holder, 54, color("&8公会面板 &7- &6" + snap.name()));
+        holder.bindInventory(inv);
 
         fillOverview(inv, snap);
         fillMemberPage(inv, members, safePage);
@@ -66,10 +68,11 @@ public final class GuildPanel {
         Role viewerRole = snap.roleOf(viewer.getUniqueId());
         if (viewerRole == null) return;
 
+        GuildMenuHolder holder = new GuildMenuHolder(
+                plugin, GuildMenuHolder.Screen.MEMBER, guildId, target, 0);
         Inventory inv = Bukkit.createInventory(
-                new GuildMenuHolder(GuildMenuHolder.Screen.MEMBER, guildId, target, 0),
-                27, color("&8成员管理 &7- &e" + nameOf(target)));
-        attach(inv);
+                holder, 27, color("&8成员管理 &7- &e" + nameOf(target)));
+        holder.bindInventory(inv);
 
         inv.setItem(4, memberHead(null, snap.member(target)));
 
@@ -78,23 +81,23 @@ public final class GuildPanel {
         boolean targetNotSelf = !target.equals(viewer.getUniqueId());
 
         if (targetNotSelf && (viewerIsLeader || targetRole == Role.MEMBER)) {
-            inv.setItem(10, GuildMenuHolder.button(plugin, new ItemStack(Material.IRON_AXE),
+            inv.setItem(10, MenuHolder.button(plugin, new ItemStack(Material.IRON_AXE),
                     "kick", color("&c踢出公会"), List.of(color("&7将被移出公会"))));
         }
         if (viewerIsLeader && targetRole == Role.MEMBER && snap.officerCount() < plugin.config().rules().officerLimit()) {
-            inv.setItem(12, GuildMenuHolder.button(plugin, new ItemStack(Material.ANVIL),
+            inv.setItem(12, MenuHolder.button(plugin, new ItemStack(Material.ANVIL),
                     "promote", color("&a升为干部"), List.of(color("&7干部上限 %limit%")
                             .replace("%limit%", String.valueOf(plugin.config().rules().officerLimit())))));
         }
         if (viewerIsLeader && targetRole == Role.OFFICER) {
-            inv.setItem(14, GuildMenuHolder.button(plugin, new ItemStack(Material.LEVER),
+            inv.setItem(14, MenuHolder.button(plugin, new ItemStack(Material.LEVER),
                     "demote", color("&e降为成员"), List.of()));
         }
         if (viewerIsLeader && targetNotSelf) {
-            inv.setItem(16, GuildMenuHolder.button(plugin, new ItemStack(Material.NETHER_STAR),
+            inv.setItem(16, MenuHolder.button(plugin, new ItemStack(Material.NETHER_STAR),
                     "transfer", color("&6转让会长"), List.of(color("&7原会长将变为成员"))));
         }
-        inv.setItem(22, GuildMenuHolder.button(plugin, new ItemStack(Material.ARROW),
+        inv.setItem(22, MenuHolder.button(plugin, new ItemStack(Material.ARROW),
                 "back", color("&7返回"), List.of()));
         viewer.openInventory(inv);
     }
@@ -102,14 +105,14 @@ public final class GuildPanel {
     public void openDissolveConfirm(Player viewer, int guildId) {
         GuildSnapshot snap = plugin.cache().guild(guildId);
         if (snap == null || !snap.isLeader(viewer.getUniqueId())) return;
-        Inventory inv = Bukkit.createInventory(
-                new GuildMenuHolder(GuildMenuHolder.Screen.CONFIRM, guildId, null, 0),
-                27, color("&c确认解散公会？"));
-        attach(inv);
-        inv.setItem(11, GuildMenuHolder.button(plugin, new ItemStack(Material.LIME_CONCRETE),
+        GuildMenuHolder holder = new GuildMenuHolder(
+                plugin, GuildMenuHolder.Screen.CONFIRM, guildId, null, 0);
+        Inventory inv = Bukkit.createInventory(holder, 27, color("&c确认解散公会？"));
+        holder.bindInventory(inv);
+        inv.setItem(11, MenuHolder.button(plugin, new ItemStack(Material.LIME_CONCRETE),
                 "confirm_dissolve", color("&a确认解散"),
                 List.of(color("&7资金池 &e" + Money.format(snap.fundCents()) + " &7将退还给你"))));
-        inv.setItem(15, GuildMenuHolder.button(plugin, new ItemStack(Material.RED_CONCRETE),
+        inv.setItem(15, MenuHolder.button(plugin, new ItemStack(Material.RED_CONCRETE),
                 "cancel_dissolve", color("&c取消"), List.of()));
         viewer.openInventory(inv);
     }
@@ -128,6 +131,65 @@ public final class GuildPanel {
             case MAIN -> openMain(player, h.guildId, h.page);
             case MEMBER -> openMemberMenu(player, h.guildId, h.target);
             case CONFIRM -> { /* 确认屏保持静态 */ }
+        }
+    }
+
+    // ---------- 点击路由（全部取消移动由 MenuListener 统一处理；写操作统一走命令层服务入口） ----------
+
+    void route(Player player, GuildMenuHolder holder, InventoryClickEvent event, String action) {
+        switch (holder.screen) {
+            case MAIN -> routeMain(player, holder, event, action);
+            case MEMBER -> routeMember(player, holder, action);
+            case CONFIRM -> routeConfirm(player, holder, action);
+        }
+    }
+
+    private void routeMain(Player player, GuildMenuHolder holder, InventoryClickEvent event, String action) {
+        var cmd = plugin.guildCommand();
+        switch (action == null ? "" : action) {
+            case "prev_page" -> openMain(player, holder.guildId, holder.page - 1);
+            case "next_page" -> openMain(player, holder.guildId, holder.page + 1);
+            case "close" -> player.closeInventory();
+            case "invite" -> cmd.beginInvitePrompt(player);
+            case "deposit" -> cmd.beginDepositPrompt(player);
+            case "fee" -> cmd.beginFeePrompt(player);
+            case "leave" -> cmd.doLeave(player);
+            case "dissolve" -> openDissolveConfirm(player, holder.guildId);
+            default -> {
+                // 无动作的成员头像：PDC gui_member 指向目标成员
+                ItemStack clicked = event.getCurrentItem();
+                String memberUuid = clicked != null && clicked.hasItemMeta()
+                        ? clicked.getItemMeta().getPersistentDataContainer()
+                                .get(new org.bukkit.NamespacedKey(plugin, "gui_member"),
+                                        PersistentDataType.STRING)
+                        : null;
+                if (memberUuid != null) {
+                    try {
+                        openMemberMenu(player, holder.guildId, UUID.fromString(memberUuid));
+                    } catch (IllegalArgumentException ignored) {
+                    }
+                }
+            }
+        }
+    }
+
+    private void routeMember(Player player, GuildMenuHolder holder, String action) {
+        var cmd = plugin.guildCommand();
+        switch (action == null ? "" : action) {
+            case "back" -> openMain(player, holder.guildId, 0);
+            case "kick" -> cmd.doKickByUuid(player, holder.target);
+            case "promote" -> cmd.doPromoteByUuid(player, holder.target);
+            case "demote" -> cmd.doDemoteByUuid(player, holder.target);
+            case "transfer" -> cmd.doTransferByUuid(player, holder.target);
+            default -> { }
+        }
+    }
+
+    private void routeConfirm(Player player, GuildMenuHolder holder, String action) {
+        switch (action == null ? "" : action) {
+            case "confirm_dissolve" -> plugin.guildCommand().doDissolve(player, "confirm");
+            case "cancel_dissolve" -> openMain(player, holder.guildId, 0);
+            default -> { }
         }
     }
 
@@ -160,23 +222,23 @@ public final class GuildPanel {
     private void fillBottomBar(Inventory inv, GuildSnapshot snap, int page, int pages) {
         // 权限在点击路由时校验；这里仅统一展示按钮
         if (page > 0) {
-            inv.setItem(45, GuildMenuHolder.button(plugin, new ItemStack(Material.ARROW),
+            inv.setItem(45, MenuHolder.button(plugin, new ItemStack(Material.ARROW),
                     "prev_page", color("&7上一页"), List.of(color("&f第 " + page + " 页"))));
         }
-        inv.setItem(46, GuildMenuHolder.button(plugin, new ItemStack(Material.WRITABLE_BOOK),
+        inv.setItem(46, MenuHolder.button(plugin, new ItemStack(Material.WRITABLE_BOOK),
                 "invite", color("&a邀请成员"), List.of(color("&7会长/干部可用，点击后聊天栏输入名字"))));
-        inv.setItem(47, GuildMenuHolder.button(plugin, new ItemStack(Material.GOLD_NUGGET),
+        inv.setItem(47, MenuHolder.button(plugin, new ItemStack(Material.GOLD_NUGGET),
                 "deposit", color("&e存入资金池"), List.of(color("&7存入即属公会、不可提取"), color("&7点击后聊天栏输入金额"))));
-        inv.setItem(48, GuildMenuHolder.button(plugin, new ItemStack(Material.EMERALD_BLOCK),
+        inv.setItem(48, MenuHolder.button(plugin, new ItemStack(Material.EMERALD_BLOCK),
                 "fee", color("&b设置抽成费率"), List.of(color("&7仅会长；点击后聊天栏输入"))));
-        inv.setItem(49, GuildMenuHolder.button(plugin, new ItemStack(Material.BARRIER),
+        inv.setItem(49, MenuHolder.button(plugin, new ItemStack(Material.BARRIER),
                 "close", color("&c关闭"), List.of()));
-        inv.setItem(51, GuildMenuHolder.button(plugin, new ItemStack(Material.OAK_DOOR),
+        inv.setItem(51, MenuHolder.button(plugin, new ItemStack(Material.OAK_DOOR),
                 "leave", color("&e退出公会"), List.of(color("&7会长需先转让或解散"))));
-        inv.setItem(52, GuildMenuHolder.button(plugin, new ItemStack(Material.TNT),
+        inv.setItem(52, MenuHolder.button(plugin, new ItemStack(Material.TNT),
                 "dissolve", color("&c解散公会"), List.of(color("&7仅会长；需二次确认"))));
         if (page + 1 < pages) {
-            inv.setItem(53, GuildMenuHolder.button(plugin, new ItemStack(Material.ARROW),
+            inv.setItem(53, MenuHolder.button(plugin, new ItemStack(Material.ARROW),
                     "next_page", color("&7下一页"), List.of(color("&f第 " + (page + 2) + " 页"))));
         }
     }
@@ -235,12 +297,5 @@ public final class GuildPanel {
 
     private String color(String s) {
         return ChatColor.translateAlternateColorCodes('&', s);
-    }
-
-    /** holder 与 inventory 的双向绑定（createInventory 传入 holder 后回填）。 */
-    private void attach(Inventory inv) {
-        if (inv.getHolder() instanceof GuildMenuHolder h) {
-            h.bindInventory(inv);
-        }
     }
 }

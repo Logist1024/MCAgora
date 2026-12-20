@@ -25,13 +25,13 @@ MVN="C:/Users/Logist/mcphase0/maven/apache-maven-3.9.16/bin/mvn"
 
 - 离线构建需本地仓库含依赖（`C:/Users/Logist/mcphase0/.m2`；注意参数拼写是 `maven.repo.local`）。
 - 新增依赖时去掉 `-o` 联网拉取；被 shade 的库默认原样进入插件 jar（sqlite-jdbc 不可重定位——JNI）。
-- 测试：**92/92 全绿**（JUnit 5，无 MockBukkit；领域逻辑纯 JVM 可测）。
+- 测试：**142/142 全绿**（JUnit 5，无 MockBukkit；领域逻辑纯 JVM 可测）。
 
 ## 2. 部署
 
 1. 把 `target/McAgora-0.4.0.jar` 放进服务器 `plugins/`（**先删旧版本 jar**，避免同名重复加载）。
 2. 服务端 JVM 参数需含 `--enable-native-access=ALL-UNNAMED`（SQLite JNI 在 JDK 25 下需要）。
-3. 启动后自动：迁移 SQLite schema（只增不改）、创建领地世界 `mcagora_land`（2000×2000）、启动对账（租约释放/未投递物品）、网页服务（如启用）。
+3. 启动后自动：迁移 SQLite schema（只增不改）、补写配置文件里缺失的新配置项（已有的配置不动，改写前留 `.bak`）、创建领地世界 `mcagora_land`（2000×2000）、启动对账（租约释放/未投递物品）、网页服务（如启用）。
 4. 数据文件：`plugins/McAgora/mcagora.db`（WAL）；每日 04:00 自动备份到 `plugins/McAgora/backups/`（保留 7 份）。
 
 ### 首次开服配置清单
@@ -44,9 +44,10 @@ MVN="C:/Users/Logist/mcphase0/maven/apache-maven-3.9.16/bin/mvn"
 | 文件 | 内容 | 热重载 |
 |---|---|---|
 | `config.yml` | 全部数值与开关：时区、汇率/初始余额、金币物品、公会参数、预警线、领地租金/上限/宽限、商店价差、市场（税/挂单/邮箱）、任务目标与奖励、签到/在线、打怪掉落、特殊物品、网页服务 | `/gadmin reload` |
-| `messages.yml` | 全部文案（& 颜色码 + 占位符）；升级时缺键自动回退 jar 内置默认 | `/gadmin reload` |
+| `messages.yml` | 全部文案（& 颜色码 + 占位符）；升级时缺失的新文案自动补写进文件，已有的文案（含自己改过的）不覆盖 | `/gadmin reload` |
 | `shop.yml` | 系统商店目录（分类→买价；卖价默认 60%，可覆盖或 `none` 不可卖） | `/gadmin reload` |
 | `special-items.yml` | 特殊物品目录（类别/价格/限量/冷却/效果） | `/gadmin reload` |
+| `item-names.yml` | 网页控制台用的物品中文名对照表（材质 → 中文名，取自官方语言文件，可自行增改）。游戏内的物品名由客户端按玩家语言显示，不读这张表 | `/gadmin reload` |
 | `mcagora.db` | SQLite（WAL）：v1 公会货币 → v2 领地 → v3 市场/邮箱/任务 → v4 限量/token | 自动迁移 |
 
 ## 4. 命令与权限
@@ -62,7 +63,7 @@ MVN="C:/Users/Logist/mcphase0/maven/apache-maven-3.9.16/bin/mvn"
 | `/market` | 市场 GUI；`/market sell <单价> [数量]`（手持上架）；`buy <编号>`；`cancel <编号>`；`mine` |
 | `/mail` | 邮箱 GUI；`/mail claim <编号>`；`/mail claim all` |
 | `/checkin` | 每日签到（连签第 7 天 100） |
-| `/tasks` | 每日任务与在线奖励面板 |
+| `/tasks` | 每日任务与在线奖励面板（任务完成时聊天栏有提示；界面上的数值跟随 `config.yml`） |
 | `/web token` / `/web reset` | 生成/重置网页令牌（明文只显示一次） |
 
 ### 管理员命令（权限 `guilds.admin`，OP 默认）
@@ -70,11 +71,11 @@ MVN="C:/Users/Logist/mcphase0/maven/apache-maven-3.9.16/bin/mvn"
 | 命令 | 说明 |
 |---|---|
 | `/gadmin create <名> <标签> <会长>` | 创建公会 |
-| `/gadmin dissolve <公会名>` | 强制解散（资金池退现任会长；领地收回清箱） |
+| `/gadmin dissolve <公会名>` | 强制解散（资金池退现任会长；领地收回清箱；名字和标签随之释放，可被新公会重新使用） |
 | `/gadmin transfer <公会名> <玩家>` | 强制转让会长 |
 | `/gadmin info <公会名>` / `list` | 详情/列表 |
 | `/gadmin reload` | 重载全部配置与文案（库内抽成不变） |
-| `/gadmin landinfo <cx> <cz>` / `landrelease <cx> <cz>` / `landlist <公会名>` | 领地管理（释放写审计） |
+| `/gadmin landinfo <cx> <cz>` / `landrelease <cx> <cz>` / `landlist <公会名>` | 领地管理（释放写审计，并通知该公会在线成员） |
 | `/gadmin giveitem <玩家> <物品id> [数量]` | 特殊物品发放（限量品同样扣额度） |
 
 权限节点：`mcagora.balance` / `mcagora.guild` / `mcagora.land` / `mcagora.shop` / `mcagora.market` / `mcagora.mail` / `mcagora.daily` / `mcagora.web`（均 default: true）、`guilds.admin`（op）。
@@ -98,7 +99,8 @@ MVN="C:/Users/Logist/mcphase0/maven/apache-maven-3.9.16/bin/mvn"
 ## 7. 开发与文档
 
 - 架构：领域服务（无 Bukkit）+ 写队列事务 + 内存缓存快照；Bukkit 层只做薄适配；HTTP 线程不碰 Bukkit。
-- 决策记录：`docs/实现决策记录.md`（D-001~D-025）。
+- 决策记录：`docs/实现决策记录.md`（D-001~D-037）。
 - 验收自检表：`docs/Phase1验收自检表.md`（含备份恢复演练记录）~ `docs/Phase4验收自检表.md`（各含人工进服实测清单）。
+- 人工实测：`docs/人工进服实测记录.md`（2026-12-19 ~ 12-20 真人进服实测的结果、由此修复的问题、未测项目与续测操作指南；**下次续测从 §0「下次续测从这里开始」接着做**，进度与库/服快照见 §3、§6）。
 - 部署说明：`docs/网页控制台部署说明.md`。
-- 测试：`mvn test`（92 个，含网格数学、§5.5 逐日时间线、税费对账、并发守恒、token/限流/CSRF、HTTP 端到端、无旁路写扫描）。
+- 测试：`mvn test`（142 个，含网格数学、§5.5 逐日时间线、税费对账、并发守恒、token/限流/CSRF、HTTP 端到端、无旁路写扫描、GUI 基座扫描、文案参数对位扫描、领地通知渲染、富文本拆分、玩家可见文本扫描、怪物判定、公会解散释放名字/标签、强制释放通知、任务完成提示、界面数值文案、配置补写、网页物品中文名）。

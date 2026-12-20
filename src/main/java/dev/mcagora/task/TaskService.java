@@ -37,6 +37,28 @@ public final class TaskService {
     public record TaskView(int slot, String type, int target, int progress,
                            long rewardCents, boolean completed) {}
 
+    /** 一次进度推进里"刚刚完成"的任务（供上层发聊天提示，D-034）。 */
+    public record TaskDone(String type, int target, long rewardCents) {}
+
+    /** 本次推进的结果：刚完成的任务 + 本次发放的全完成加成（0 = 未发）。 */
+    public record ProgressOutcome(List<TaskDone> tasks, long bonusCents) {
+
+        public static final ProgressOutcome NONE = new ProgressOutcome(List.of(), 0);
+
+        public boolean nothing() {
+            return tasks.isEmpty() && bonusCents <= 0;
+        }
+    }
+
+    /** 交易类进度推进结果：买家、卖家各一份。 */
+    public record TradeOutcome(ProgressOutcome buyer, ProgressOutcome seller) {
+
+        public static final TradeOutcome NONE = new TradeOutcome(ProgressOutcome.NONE, ProgressOutcome.NONE);
+    }
+
+    /** 进度落库的结果：最新余额 + 本次刚完成的任务。 */
+    public record FlushOutcome(long balanceCents, ProgressOutcome done) {}
+
     private final Database db;
     private final WriteQueue queue;
     private final Supplier<MarketRules> rules;
@@ -99,9 +121,10 @@ public final class TaskService {
     }
 
     /** 通用进度推进（采集/击杀/交易）：完成即发奖；三格全完成发全勤加成（各一次）。
-     *  行先整体读出再逐条处理（避免开放 ResultSet 上的嵌套查询）。 */
-    public static void progress(Connection c, UUID uuid, String type, int delta, long now,
-                                MarketRules r, ZoneId zone) throws SQLException {
+     *  行先整体读出再逐条处理（避免开放 ResultSet 上的嵌套查询）。
+     *  @return 本次刚完成的任务与本次发放的加成（供上层发聊天提示）。 */
+    public static ProgressOutcome progress(Connection c, UUID uuid, String type, int delta, long now,
+                                           MarketRules r, ZoneId zone) throws SQLException {
         String today = DayKey.of(now, zone);
         ensureToday(c, uuid, today, now, r);
         record Row(int slot, String rowType, int target, int progress, long reward, boolean done) {}
@@ -119,6 +142,7 @@ public final class TaskService {
             }
         }
         int totalCompleted = 0;
+        List<TaskDone> done = new ArrayList<>();
         for (Row row : rows) {
             if (row.done()) {
                 totalCompleted++;
@@ -140,6 +164,7 @@ public final class TaskService {
                 Ledger.addBalance(c, uuid, row.reward());
                 AuditLog.write(c, now, "server", AuditLog.TASK_REWARD, row.reward(),
                         Ids.fmt(uuid), row.rowType() + " target=" + row.target());
+                done.add(new TaskDone(row.rowType(), row.target(), row.reward()));
                 totalCompleted++;
             } else {
                 try (PreparedStatement up = c.prepareStatement(
@@ -153,6 +178,7 @@ public final class TaskService {
             }
         }
         // 全完成额外奖励（§4.5：+50；只发一次）
+        long bonusPaid = 0;
         if (rows.size() == 3 && totalCompleted == 3) {
             boolean paid;
             try (PreparedStatement ps = c.prepareStatement(
@@ -174,25 +200,31 @@ public final class TaskService {
                 Ledger.addBalance(c, uuid, r.bonusAllCents());
                 AuditLog.write(c, now, "server", AuditLog.TASK_BONUS, r.bonusAllCents(),
                         Ids.fmt(uuid), "all_tasks_done");
+                bonusPaid = r.bonusAllCents();
             }
         }
         // 余额缓存补丁由上层 flush（本方法在事务内，无缓存访问）
+        return done.isEmpty() && bonusPaid <= 0
+                ? ProgressOutcome.NONE : new ProgressOutcome(List.copyOf(done), bonusPaid);
     }
 
 
     /** 交易进度（MarketService 成交回调）：对手方当日只计一次；自成交不计。 */
-    public static void progressTrade(Connection c, UUID buyer, UUID seller, long now,
-                                     MarketRules r, ZoneId zone) throws SQLException {
-        if (buyer.equals(seller)) return;
+    public static TradeOutcome progressTrade(Connection c, UUID buyer, UUID seller, long now,
+                                             MarketRules r, ZoneId zone) throws SQLException {
+        if (buyer.equals(seller)) return TradeOutcome.NONE;
         String today = DayKey.of(now, zone);
+        ProgressOutcome buyerSide = ProgressOutcome.NONE;
+        ProgressOutcome sellerSide = ProgressOutcome.NONE;
         boolean firstBuyerSide = markPartner(c, buyer, seller, today);
         if (firstBuyerSide) {
-            progress(c, buyer, TYPE_TRADE, 1, now, r, zone);
+            buyerSide = progress(c, buyer, TYPE_TRADE, 1, now, r, zone);
         }
         boolean firstSellerSide = markPartner(c, seller, buyer, today);
         if (firstSellerSide) {
-            progress(c, seller, TYPE_TRADE, 1, now, r, zone);
+            sellerSide = progress(c, seller, TYPE_TRADE, 1, now, r, zone);
         }
+        return new TradeOutcome(buyerSide, sellerSide);
     }
 
     /** @return true = 该对手方当日首次记录。 */
@@ -209,16 +241,43 @@ public final class TaskService {
 
     // ---------- 队列操作 ----------
 
-    /** 采集/击杀缓冲 flush：批量推进并回填余额缓存。 */
-    public CompletableFuture<Result<Long>> flushProgress(UUID uuid, String type, int delta,
-                                                         long now) {
+    /** 采集/击杀缓冲 flush：批量推进并回填余额缓存；结果里带回本次刚完成的任务（供聊天提示）。 */
+    public CompletableFuture<Result<FlushOutcome>> flushProgress(UUID uuid, String type, int delta,
+                                                                 long now) {
         return queue.submitTx(conn -> {
-            progress(conn, uuid, type, delta, now, rules.get(), zone.get());
-            return Result.success(Ledger.balanceOf(conn, uuid));
+            ProgressOutcome done = progress(conn, uuid, type, delta, now, rules.get(), zone.get());
+            return Result.success(new FlushOutcome(Ledger.balanceOf(conn, uuid), done));
         }).thenApply(r -> {
-            if (r.ok) bumpBalance(uuid, r.value);
+            if (r.ok) bumpBalance(uuid, r.value.balanceCents());
             return r;
         });
+    }
+
+    // ---------- 界面/提示文案（纯函数；数值跟随配置，D-035） ----------
+
+    /** 任务描述：界面与聊天提示共用。 */
+    public static String taskLabel(String type, int target) {
+        return switch (type) {
+            case TYPE_GATHER -> "采集 " + target + " 个方块";
+            case TYPE_KILL -> "击杀 " + target + " 只怪物";
+            default -> "完成 " + target + " 笔市场交易";
+        };
+    }
+
+    /** 在线奖励一行（intervalSeconds 为配置的间隔秒数）。 */
+    public static String onlineRewardLabel(long rewardCents, int intervalSeconds, long dailyCapCents) {
+        return "&7在线奖励 &e" + Money.format(rewardCents) + " 金币/" + (intervalSeconds / 60)
+                + " 分钟 &7（日上限 " + Money.format(dailyCapCents) + "）";
+    }
+
+    /** 全部完成加成一行。 */
+    public static String allDoneLabel(long bonusCents) {
+        return "&a全部完成！已获 &e+" + Money.format(bonusCents) + " &a加成";
+    }
+
+    /** 签到按钮一行。 */
+    public static String checkinLabel(int streakDays, long streakCents) {
+        return "&e每日签到 &7（连签第 " + streakDays + " 天 " + Money.format(streakCents) + " 金币）";
     }
 
     /** 当天任务列表（ensureToday 语义：读前先补生成）。 */

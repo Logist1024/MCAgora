@@ -96,7 +96,7 @@ public final class MarketCommand implements TabExecutor {
                 Prompts.Type.MARKET_LIST, -1, null, System.currentTimeMillis() + 30_000));
         player.closeInventory();
         plugin.messages().send(player, "market.list-prompt",
-                ItemCodec.nameOf(hand), hand.getAmount());
+                ItemCodec.ItemName.of(hand), hand.getAmount());
     }
 
     /** 上架执行（命令直接带价，或 Prompts 输入价格回调）。 */
@@ -141,7 +141,8 @@ public final class MarketCommand implements TabExecutor {
                         if (t != null) plugin.getLogger().warning("[market-list] " + t);
                         return;
                     }
-                    plugin.messages().send(player, "market.list-ok", name, qty,
+                    plugin.messages().send(player, "market.list-ok",
+                            ItemCodec.ItemName.of(listed), qty,
                             Money.format(unitPrice), Money.format(unitPrice * qty));
                 }));
     }
@@ -162,7 +163,7 @@ public final class MarketCommand implements TabExecutor {
         });
         if (p != null && p.isOnline()) {
             plugin.messages().send(p, "mail.overflow-notice", item.getAmount(),
-                    ItemCodec.nameOf(item));
+                    ItemCodec.ItemName.of(item));
         }
     }
 
@@ -182,11 +183,14 @@ public final class MarketCommand implements TabExecutor {
                     MarketService.BuyResult b = r.value;
                     plugin.messages().send(player, "market.buy-ok",
                             b.sellerName(), Money.format(b.paidCents()));
+                    // 交易类任务刚完成时提示买卖双方（D-034）
+                    plugin.taskProgress().tellOutcome(player.getUniqueId(), b.buyerTasks());
                     // 卖家在线提示
                     Player seller = plugin.getServer().getPlayer(b.seller());
                     if (seller != null) {
                         plugin.messages().send(seller, "market.sold-notify",
                                 Money.format(b.sellerNetCents()));
+                        plugin.taskProgress().tellOutcome(seller.getUniqueId(), b.sellerTasks());
                     }
                     DeliveryFlow.pump(plugin);
                 }));

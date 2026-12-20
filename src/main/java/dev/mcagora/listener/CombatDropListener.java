@@ -18,7 +18,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 打怪掉落金币（§8.7）：普通怪 1~3 枚、精英怪（配置清单）10~20 枚。
- * 仅当击杀者为玩家或其驯服生物、且击杀时与怪物距离 ≤16 格才掉落；
+ * 只认敌对生物（§8.7 的"怪"）；仅当击杀者为玩家或其驯服生物、且击杀时与怪物距离 ≤16 格才掉落；
  * 环境/红石/摔落等间接致死不掉（damage cause 判定）。
  */
 public final class CombatDropListener implements Listener {
@@ -33,6 +33,8 @@ public final class CombatDropListener implements Listener {
     public void onDeath(EntityDeathEvent e) {
         if (!(e.getEntity() instanceof LivingEntity mob)) return;
         if (!(plugin.config().dropsEnabled())) return;
+        // 牛羊鸡等动物、村民、盔甲架被打死不发金币（D-031）
+        if (!dev.mcagora.util.Mobs.isMonster(mob.getClass())) return;
         // 掉落世界限制（领地世界外为原版规则？§2 主世界原版规则——掉落属玩法发放，默认仅领地世界？）
         // 裁决 D-020：领地世界与主世界均掉落（打怪玩法全服通用，朋友服口径）。
         EntityDamageSource src = killerOf(mob);
