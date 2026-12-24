@@ -121,9 +121,9 @@ async function loadOverview() {
 }
 
 async function cancelListing(id) {
-  if (!confirm("取消挂单 #" + id + "？物品将经邮箱退还。")) return;
+  if (!confirm("取消挂单 #" + id + "？物品将按统一投递退回（在线优先进背包，放不下才进邮箱）。")) return;
   const ex = await twoStep("/api/market", "cancel", { id: String(id) });
-  if (ex && ex.ok) toast("已取消，物品经邮箱退还");
+  if (ex && ex.ok) toast("已取消，物品已按统一投递退回");
 }
 
 // ---------- 公会 ----------
@@ -325,6 +325,14 @@ function drawMap() {
         const y = chunkScreen(0, cz)[1];
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
       }
+    }
+  } else {
+    // 低缩放级别网格过密时，只绘制已租区块（不再整屏空白）；出生点圈与玩家仍照常绘制。
+    for (const p of landClaims.values()) {
+      const x = chunkScreen(p.cx, p.cz)[0], y = chunkScreen(p.cx, p.cz)[1];
+      if (x + zoom < 0 || y + zoom < 0 || x > W || y > H) continue;
+      ctx.fillStyle = claimColor(p);
+      ctx.fillRect(x, y, zoom + 0.5, zoom + 0.5);
     }
   }
   drawSpawnCircles(ctx);
@@ -570,7 +578,7 @@ async function loadShop() {
 }
 
 function renderShopItems(filter) {
-  const items = (shopData.s.items || []).filter((i) => i.sellable);
+  const items = (shopData.s.items || []);
   const f = (filter || "").trim().toLowerCase();
   const list = items.filter((i) => !f || i.name.toLowerCase().includes(f));
   if (!list.length) {
@@ -578,7 +586,7 @@ function renderShopItems(filter) {
     return;
   }
   const rows = list.map((i) => `<tr>
-      <td>${esc(i.name)}</td><td>${money(i.buy)}</td><td>${money(i.sell)}</td>
+      <td>${esc(i.name)}</td><td>${money(i.buy)}</td><td>${i.sellable ? money(i.sell) : "—"}</td>
       <td><button class="btn btn-sm" data-action="shop-buy" data-mat="${esc(i.material)}" data-qty="1">买 1</button>
           <button class="btn btn-sm" data-action="shop-buy" data-mat="${esc(i.material)}" data-qty="16">买 16</button></td></tr>`).join("");
   $("shopItems").innerHTML = `<table class="wikitable"><tr><th>物品</th><th>买价</th><th>卖价</th><th></th></tr>${rows}</table>`;

@@ -16,8 +16,15 @@ public final class TradeFeeMath {
 
     public record Breakdown(long grossCents, long baseTaxCents, long guildFeeCents, long sellerNetCents) {}
 
+    /** 默认基础税（5%）的兼容入口；市场成交应改用带 baseTaxPermille 的重载读取配置。 */
     public static Breakdown compute(long grossCents, int sellerGuildFeePermille) {
-        long base = Money.feeCents(grossCents, BASE_TAX_PERMILLE);
+        return compute(grossCents, BASE_TAX_PERMILLE, sellerGuildFeePermille);
+    }
+
+    /** 基础税与公会抽成均以成交额全额为基数、独立计算（baseTaxPermille 来自 market.base-tax）。 */
+    public static Breakdown compute(long grossCents, int baseTaxPermille,
+                                    int sellerGuildFeePermille) {
+        long base = Money.feeCents(grossCents, baseTaxPermille);
         long fee = Money.feeCents(grossCents, sellerGuildFeePermille);
         return new Breakdown(grossCents, base, fee, grossCents - base - fee);
     }

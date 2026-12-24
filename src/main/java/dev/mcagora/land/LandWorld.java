@@ -4,7 +4,7 @@ import org.bukkit.Location;
 import org.bukkit.World;
 
 /**
- * 领用世界（决策 D-039）：不再创建独立领地世界，领地就在主世界 {@code world} 里按区块租用。
+ * 领地所在世界（决策 D-039）：不再创建独立领地世界，领地就在主世界 {@code world} 里按区块租用。
  * 本类只提供区块中心地表传送点；世界引用由 {@code McAgoraPlugin.landWorld()} 懒取主世界。
  */
 public final class LandWorld {

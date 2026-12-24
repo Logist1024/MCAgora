@@ -47,8 +47,8 @@ class SpecialItemStockTest {
         return new SpecialItemService(env.db, env.queue, () -> catalog,
                 new SpecialItemService.ItemEncoder() {
                     @Override
-                    public byte[] encode(SpecialCatalog.Entry entry, int qty, String itemName) {
-                        return (entry.id() + ":x" + qty).getBytes();
+                    public byte[] encode(SpecialCatalog.Entry entry) {
+                        return (entry.id() + ":unit").getBytes();
                     }
 
                     @Override
@@ -109,6 +109,47 @@ class SpecialItemStockTest {
             for (int i = 0; i < 5; i++) {
                 awaitOk2(svc.buy(TestEnv.uuid(1), "potion", 1, 0));
             }
+        }
+    }
+
+    @Test
+    void buyingMultipleQueuesRequestedQuantity() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            SpecialCatalog catalog = catalog();
+            SpecialItemService svc = service(env, catalog);
+            env.seed(TestEnv.uuid(1), "buyer", 0);
+            env.addFunds(TestEnv.uuid(1), 2_000_000);
+            var r = svc.buy(TestEnv.uuid(1), "dragon-egg", 2, 0).get(10, TimeUnit.SECONDS);
+            assertEquals(true, r.ok);
+            assertEquals(1_000_000, r.value.costCents(), "按 2 件扣款 10000.00");
+            assertEquals(1, svc.remainingAsync("dragon-egg").get(5, TimeUnit.SECONDS));
+            var pending = env.delivery.takeUndeliveredBatch(10).get(5, TimeUnit.SECONDS);
+            assertEquals(1, pending.size());
+            assertEquals(2, pending.get(0).quantity(),
+                    "投递记录必须带 2 件数量；旧实现只记 1 件，扣 2 件钱只发 1 件");
+            long dbBalance = env.queue.joinNow(conn -> dev.mcagora.util.Result.success(
+                    dev.mcagora.economy.Ledger.balanceOf(conn, TestEnv.uuid(1)))).value;
+            assertEquals(1_000_000, dbBalance, "DB 余额按 2 件扣款");
+        }
+    }
+
+    @Test
+    void adminGiveMultipleQueuesRequestedQuantityAndStock() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            SpecialCatalog catalog = catalog();
+            SpecialItemService svc = service(env, catalog);
+            env.seed(TestEnv.uuid(1), "winner", 0);
+            var r = svc.giveAdmin(TestEnv.uuid(1), "dragon-egg", 3, "admin", 0)
+                    .get(10, TimeUnit.SECONDS);
+            assertEquals(true, r.ok);
+            assertEquals(0, svc.remainingAsync("dragon-egg").get(5, TimeUnit.SECONDS));
+            var pending = env.delivery.takeUndeliveredBatch(10).get(5, TimeUnit.SECONDS);
+            assertEquals(1, pending.size());
+            assertEquals(3, pending.get(0).quantity(),
+                    "管理员发 3 件限量品：扣 3 额度并投递 3 件，而不是 1 件");
+            var over = svc.giveAdmin(TestEnv.uuid(1), "dragon-egg", 1, "admin", 0)
+                    .get(5, TimeUnit.SECONDS);
+            assertEquals("special.sold-out", over.code);
         }
     }
 

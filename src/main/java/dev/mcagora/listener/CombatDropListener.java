@@ -35,8 +35,7 @@ public final class CombatDropListener implements Listener {
         if (!(plugin.config().dropsEnabled())) return;
         // 牛羊鸡等动物、村民、盔甲架被打死不发金币（D-031）
         if (!dev.mcagora.util.Mobs.isMonster(mob.getClass())) return;
-        // 掉落世界限制（领地世界外为原版规则？§2 主世界原版规则——掉落属玩法发放，默认仅领地世界？）
-        // 裁决 D-020：领地世界与主世界均掉落（打怪玩法全服通用，朋友服口径）。
+        // 裁决 D-020：掉落为全服玩法，不按世界过滤（原记录写“主世界+领地世界”；D-039 后已无独立领地世界）。
         EntityDamageSource src = killerOf(mob);
         if (src == null) return; // 环境/摔落/红石等间接致死不掉
         Location mobLoc = mob.getLocation();

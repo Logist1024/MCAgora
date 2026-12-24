@@ -9,7 +9,7 @@
 
 ---
 
-> **⚠ 实现归属说明（历史留档）**：本报告记录的是仓库 **`plugin/` 目录**下的 Phase 1 独立实现（包 `com.mcagora`，产物 `MCAgora-1.0.0-P1.jar`）。该目录为历史留档、**不参与当前根构建**；主线实现为根目录 `src/`（包 `dev.mcagora`，当前 0.5.0，验收见 `docs/Phase1验收自检表.md`）。两者命令面不同：主线**没有** `/gchat`（公会聊天用 `/g <消息>`）、`/gadmin grant`、`/gadmin backup`；管理员与玩家命令以 `src/main/resources/plugin.yml` 与 README §4 为准。本报告内容仅适用于 `plugin/`。
+> **⚠ 实现归属说明（历史留档）**：本报告记录的是仓库 **`plugin/` 目录**下的 Phase 1 独立实现（包 `com.mcagora`，产物 `MCAgora-1.0.0-P1.jar`）。该目录为历史留档、**不参与当前根构建**；主线实现为根目录 `src/`（包 `dev.mcagora`，当前 0.5.0 / 163 测试，验收见 `docs/Phase1验收自检表.md` 与 `docs/项目进度总览.md`）。两者命令面不同：主线**没有** `/gchat`（公会聊天用 `/g <消息>`）、`/gadmin grant`、`/gadmin backup`；管理员与玩家命令以 `src/main/resources/plugin.yml` 与 README §4 为准。本报告内容仅适用于 `plugin/`。
 
 ## 一、DoD 逐条对照（§12.2 P1 行）
 

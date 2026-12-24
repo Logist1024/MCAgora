@@ -56,9 +56,9 @@ shop:
   sell-rate: 0.60              # 收购价 = 买价 × 60%（§8.4；shop.yml 可按物品覆盖/标记不可卖）
 
 market:
-  base-tax: 0.05               # 基础交易税 5%（§8.5，按成交额全额计）
+  base-tax: 0.05               # 基础交易税 5%（§8.5，按成交额全额计；取值 0~1，如 0.03=3%，不要写成 3/5）
   max-listings: 10             # 每人同时挂单上限
-  listing-hours: 48            # 挂单时长（小时），到期自动下架经邮箱退还
+  listing-hours: 48            # 挂单时长（小时），到期自动下架经统一投递退还（在线背包优先，否则邮箱/托管）
   mail-capacity: 36            # 离线邮箱容量（格）
 
 tasks:
@@ -101,11 +101,11 @@ backup:
 storage:
   file: mcagora.db             # 相对插件数据目录
 
-debug: false
+debug: false                       # 预留：当前无代码读取
 
 special:
-  catalog-file: special-items.yml   # 特殊物品目录（§6/§8.9；三类各 3 件，限量品并发防超卖）
-  shop-category: true               # 商店 GUI 增加"特殊物品"分类
+  catalog-file: special-items.yml   # 特殊物品目录（§6/§8.9；预留：加载文件名当前写死 special-items.yml，未读取此键）
+  shop-category: true               # 预留：商店 GUI 的"特殊物品"分类尚未实现，当前无代码读取（人工实测 §7-11）
 
 web:
   enabled: true                     # 内嵌网页服务（§11.6，同 JVM 同一串行写队列）

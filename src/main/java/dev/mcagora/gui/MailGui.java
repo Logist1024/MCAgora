@@ -53,6 +53,9 @@ public final class MailGui {
                         if (item == null) {
                             item = new ItemStack(Material.BARRIER);
                             name = color("&c物品记录损坏 #" + row.id());
+                        } else if (row.quantity() > 1) {
+                            // 新版 bytes 为单件模板；多件在图标上展示数量（最多一组），lore 仍写实际数量。
+                            item.setAmount(Math.min(row.quantity(), Math.max(1, item.getMaxStackSize())));
                         }
                         List<String> lore;
                         if (row.quantity() > 1) {

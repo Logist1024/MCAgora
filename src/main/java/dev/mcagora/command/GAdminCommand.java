@@ -13,7 +13,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * /gadmin（§3.10，权限 guilds.admin）：create / dissolve / transfer / info / list / reload。
+ * /gadmin（§3.10，权限 guilds.admin）：create / dissolve / transfer / info / list / reload
+ * + landinfo / landrelease / landlist（区块领地） + giveitem（特殊物品发放）。
  * 全量写审计日志（§3.10/§11.7）。控制台与玩家均可执行。
  */
 public final class GAdminCommand implements TabExecutor {

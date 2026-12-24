@@ -53,14 +53,18 @@ public final class ShopCommand implements TabExecutor {
                     plugin.messages().send(player, "shop.usage");
                     return true;
                 }
-                buyDirect(player, args[1], args.length >= 3 ? parseQty(player, args[2]) : 1);
+                int qty = args.length >= 3 ? parseQty(player, args[2]) : 1;
+                if (qty <= 0) return true;
+                buyDirect(player, args[1], qty);
             }
             case "sell" -> {
                 if (args.length < 2) {
                     plugin.messages().send(player, "shop.usage");
                     return true;
                 }
-                doSell(player, args[1], args.length >= 3 ? parseQty(player, args[2]) : Integer.MAX_VALUE);
+                int qty = args.length >= 3 ? parseQty(player, args[2]) : Integer.MAX_VALUE;
+                if (qty <= 0) return true;
+                doSell(player, args[1], qty);
             }
             default -> plugin.messages().send(player, "shop.usage");
         }
@@ -70,10 +74,14 @@ public final class ShopCommand implements TabExecutor {
     private int parseQty(Player player, String s) {
         try {
             int n = Integer.parseInt(s);
-            return Math.max(1, Math.min(64 * 8, n));
+            if (n <= 0) {
+                plugin.messages().send(player, "shop.invalid-qty");
+                return -1;
+            }
+            return Math.min(64 * 8, n);
         } catch (NumberFormatException e) {
             plugin.messages().send(player, "shop.invalid-qty");
-            return 1;
+            return -1;
         }
     }
 

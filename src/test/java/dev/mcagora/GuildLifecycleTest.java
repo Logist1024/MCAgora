@@ -192,6 +192,31 @@ class GuildLifecycleTest {
         }
     }
 
+    @Test
+    void feeRejectsOutOfRangeAtServiceLayer() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            long t = 1000L;
+            UUID leader = TestEnv.uuid(1);
+            env.seed(leader, "leader", t);
+            var g = TestEnv.awaitOk(env.guilds.create("admin", "公会", "G1", leader, t));
+            // 网页 API 曾绕过游戏内命令的 0~50‰ 校验直接调用 setFee；服务层必须兜底。
+            var over = env.guilds.setFee(g.value.id(), leader, true, 51, t).get();
+            assertFalse(over.ok);
+            assertEquals("guild.fee-invalid", over.code);
+            var negative = env.guilds.setFee(g.value.id(), leader, false, -1, t).get();
+            assertFalse(negative.ok);
+            assertEquals("guild.fee-invalid", negative.code);
+            var snap = env.cache.guild(g.value.id());
+            assertEquals(2, snap.officerFeePermille(), "非法费率不得改动库内/缓存值");
+            assertEquals(5, snap.memberFeePermille());
+            // 边界 0 与 50 仍允许
+            TestEnv.awaitOk(env.guilds.setFee(g.value.id(), leader, true, 50, t));
+            TestEnv.awaitOk(env.guilds.setFee(g.value.id(), leader, false, 0, t));
+            assertEquals(50, env.cache.guild(g.value.id()).officerFeePermille());
+            assertEquals(0, env.cache.guild(g.value.id()).memberFeePermille());
+        }
+    }
+
     // ---------- 解散释放名字/标签 + 资金池清零（D-032） ----------
 
     /** D-032：解散后资金池在行上清零；名字与标签被释放，新公会可以重新使用（不区分大小写）。 */

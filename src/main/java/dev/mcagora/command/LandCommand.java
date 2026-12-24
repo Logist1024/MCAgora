@@ -112,7 +112,7 @@ public final class LandCommand implements TabExecutor {
 
     /**
      * 解析 [cx cz] 坐标；缺省时取当前区块。sub 命令参数从 args[1] 起。
-     * 支持 `info [cx cz]`、`renew [days] [cx cz]`、`auto <on|off>`、`unrent [cx cz]`。
+     * 支持 `info [cx cz]`、`unrent [cx cz]`、`tp [cx cz]`；`renew [天数]` 与 `auto <on|off>` 作用于当前区块。
      */
     private int[] coordinatesOrDefault(Player player, String[] args) {
         // 从参数里挑出两个连续整数作为坐标，其余（如 on/off、天数）忽略

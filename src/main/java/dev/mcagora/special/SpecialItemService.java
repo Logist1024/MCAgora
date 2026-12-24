@@ -29,8 +29,11 @@ public final class SpecialItemService {
     private final Supplier<SpecialCatalog> catalog;
     /** 物品字节由上层（主线程）编码后经此传入——为保持事务原子性，购买请求先带 bytes。 */
     public interface ItemEncoder {
-        /** 主线程语义由调用方保证；实现应线程安全地只做字符串级构造。 */
-        byte[] encode(SpecialCatalog.Entry entry, int qty, String itemName);
+        /**
+         * 主线程语义由调用方保证；编码<b>单件模板</b>（amount=1），数量由
+         * {@link DeliveryService#enqueue} 的 quantity 字段表示（2026-12-24 修复多件只发 1 件）。
+         */
+        byte[] encode(SpecialCatalog.Entry entry);
         String itemName(SpecialCatalog.Entry entry);
     }
 
@@ -55,7 +58,7 @@ public final class SpecialItemService {
         if (entry == null || qty < 1) {
             return CompletableFuture.completedFuture(Result.fail("special.unknown-item", itemId));
         }
-        byte[] bytes = encoder.encode(entry, qty, encoder.itemName(entry));
+        byte[] bytes = encoder.encode(entry);
         return buyEncoded(buyer, itemId, qty, bytes, encoder.itemName(entry), now);
     }
 
@@ -78,7 +81,7 @@ public final class SpecialItemService {
             if (!Ledger.tryWithdraw(conn, buyer, cost)) {
                 return Result.fail("market.insufficient", Money.format(cost));
             }
-            DeliveryService.enqueue(conn, buyer, bytes, name, 1,
+            DeliveryService.enqueue(conn, buyer, bytes, name, qty,
                     DeliveryService.REASON_SHOP + "/SPECIAL", now);
             AuditLog.write(conn, now, Ids.fmt(buyer), AuditLog.SPECIAL_BUY, cost,
                     entry.id(), "qty=" + qty + " remaining=" + remaining);
@@ -93,7 +96,7 @@ public final class SpecialItemService {
         if (entry == null || qty < 1) {
             return CompletableFuture.completedFuture(Result.fail("special.unknown-item", itemId));
         }
-        byte[] bytes = encoder.encode(entry, qty, encoder.itemName(entry));
+        byte[] bytes = encoder.encode(entry);
         String name = encoder.itemName(entry);
         return queue.submitTx(conn -> {
             if (!Ledger.accountExists(conn, target)) {
@@ -103,7 +106,7 @@ public final class SpecialItemService {
             if (remaining < 0) {
                 return Result.fail("special.sold-out", entry.id());
             }
-            DeliveryService.enqueue(conn, target, bytes, name, 1,
+            DeliveryService.enqueue(conn, target, bytes, name, qty,
                     DeliveryService.REASON_SHOP + "/SPECIAL_GIVE", now);
             AuditLog.write(conn, now, actor, AuditLog.SPECIAL_GIVE, null,
                     entry.id(), "to=" + Ids.fmt(target) + " qty=" + qty

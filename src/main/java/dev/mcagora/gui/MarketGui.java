@@ -92,7 +92,7 @@ public final class MarketGui {
             ListingView v = mine.get(from + i);
             inv.setItem(i, listingButton(v, "cancel:" + v.id(),
                     List.of(color("&7单价：&e" + Money.format(v.unitPriceCents()) + " × " + v.quantity()),
-                            color("&7编号：#" + v.id()), color("&c点击取消（免费，物品退还邮箱）"))));
+                            color("&7编号：#" + v.id()), color("&c点击取消（免费，按统一投递退回）"))));
         }
         fillNav(inv, holder, pages);
         viewer.openInventory(inv);
@@ -115,7 +115,7 @@ public final class MarketGui {
                 List.of(color("&7卖家：&f" + v.sellerName()),
                         color("&7总价：&6" + Money.format(v.totalCents())
                                 + " &7(" + Money.format(v.unitPriceCents()) + " × " + v.quantity() + ")"),
-                        color("&7含基础税 5% 由卖家承担；到货进背包/邮箱"))));
+                        color("&7含基础税 " + taxRateText() + " 由卖家承担；到货进背包/邮箱"))));
         inv.setItem(11, MenuHolder.button(plugin, new ItemStack(Material.LIME_CONCRETE),
                 "confirm_buy", color("&a确认购买"), List.of(color("&7将立即从余额扣除"))));
         inv.setItem(15, MenuHolder.button(plugin, new ItemStack(Material.RED_CONCRETE),
@@ -133,7 +133,7 @@ public final class MarketGui {
         }
         inv.setItem(49, MenuHolder.button(plugin, new ItemStack(Material.NETHERITE_HOE),
                 "list_hand", color("&6上架手持物品"),
-                List.of(color("&7手持一件物品后点击，输入单价即可上架"),
+                List.of(color("&7手持物品后点击，输入单价即可上架（默认整组）"),
                         color("&7上架免费；48 小时未售自动下架退还"))));
         if (holder.page + 1 < pages) {
             inv.setItem(51, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "next",
@@ -141,6 +141,12 @@ public final class MarketGui {
         }
         inv.setItem(53, MenuHolder.button(plugin, new ItemStack(Material.BARRIER), "close",
                 color("&c关闭"), List.of()));
+    }
+
+    /** 基础税率展示（配置 market.base-tax，如 50‰ → 5%）。 */
+    private String taxRateText() {
+        return java.math.BigDecimal.valueOf(plugin.config().market().baseTaxPermille())
+                .movePointLeft(1).stripTrailingZeros().toPlainString() + "%";
     }
 
     /**
@@ -152,6 +158,9 @@ public final class MarketGui {
         if (item == null) {
             item = new ItemStack(Material.BARRIER);
             name = color("&c物品记录损坏 #" + v.id());
+        } else if (v.quantity() > 1) {
+            // 展示数量；投递数量始终由 quantity 字段决定，不改变 bytes 的单件契约。
+            item.setAmount(Math.min(v.quantity(), Math.max(1, item.getMaxStackSize())));
         }
         return MenuHolder.button(plugin, item, action, name, lore);
     }

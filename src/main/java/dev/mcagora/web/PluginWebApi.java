@@ -117,18 +117,28 @@ public final class PluginWebApi implements WebServer.WebApi {
             respond.accept(403, "{\"ok\":false,\"error\":\"readonly\"}");
             return;
         }
+        // 2026-12-24：在真正执行成功的写请求（execute / shop buy）返回 2xx 时补 WEB_EXEC。
+        // 以前 auditWebExec 没有调用点，生产环境从不写 WEB_EXEC；preview 与失败请求不审计。
+        final BiConsumer<Integer, String> reply = WebWriteAudit.shouldAudit(method, path)
+                ? (status, json) -> {
+                    if (status >= 200 && status < 300) {
+                        auditWebExec(player, WebWriteAudit.detail(path, body), now);
+                    }
+                    respond.accept(status, json);
+                }
+                : respond;
         switch (path) {
-            case "/api/overview" -> overview(player, respond);
-            case "/api/guild/preview" -> guildPreview(player, body, now, respond);
-            case "/api/guild/execute" -> guildExecute(player, body, now, respond);
-            case "/api/land" -> landInfo(player, respond);
-            case "/api/land/preview" -> landPreview(player, body, now, respond);
-            case "/api/land/execute" -> landExecute(player, body, now, respond);
-            case "/api/shop" -> shopCatalog(respond);
-            case "/api/shop/buy" -> shopBuy(player, body, now, respond);
-            case "/api/market" -> marketList(respond);
-            case "/api/market/preview" -> marketPreview(player, body, now, respond);
-            case "/api/market/execute" -> marketExecute(player, body, now, respond);
+            case "/api/overview" -> overview(player, reply);
+            case "/api/guild/preview" -> guildPreview(player, body, now, reply);
+            case "/api/guild/execute" -> guildExecute(player, body, now, reply);
+            case "/api/land" -> landInfo(player, reply);
+            case "/api/land/preview" -> landPreview(player, body, now, reply);
+            case "/api/land/execute" -> landExecute(player, body, now, reply);
+            case "/api/shop" -> shopCatalog(reply);
+            case "/api/shop/buy" -> shopBuy(player, body, now, reply);
+            case "/api/market" -> marketList(reply);
+            case "/api/market/preview" -> marketPreview(player, body, now, reply);
+            case "/api/market/execute" -> marketExecute(player, body, now, reply);
             default -> respond.accept(404, "{\"ok\":false,\"error\":\"not-found\"}");
         }
     }
@@ -382,7 +392,18 @@ public final class PluginWebApi implements WebServer.WebApi {
             }
             case "fee" -> {
                 boolean officer = "officer".equalsIgnoreCase(str(body, "target"));
-                plugin.guilds().setFee(gid, p, officer, intv(body, "permille"), now)
+                int permille;
+                try {
+                    permille = Integer.parseInt(str(body, "permille").trim());
+                } catch (NumberFormatException e) {
+                    respond.accept(400, "{\"ok\":false,\"error\":\"guild.fee-invalid\"}");
+                    return;
+                }
+                if (permille < 0 || permille > 50) {
+                    respond.accept(400, "{\"ok\":false,\"error\":\"guild.fee-invalid\"}");
+                    return;
+                }
+                plugin.guilds().setFee(gid, p, officer, permille, now)
                         .whenComplete((r, t) -> respondResult(respond, r, t, "permille", null));
             }
             case "kick" -> {
@@ -588,7 +609,8 @@ public final class PluginWebApi implements WebServer.WebApi {
     private void shopBuy(UUID player, JsonObject body, long now,
                          BiConsumer<Integer, String> respond) {
         String item = str(body, "item");
-        int qty = Math.max(1, intv(body, "qty"));
+        // 与游戏内 /shop buy 保持一致：1..512；特殊物品多件现在会真实入队，避免大数量刷主线程。
+        int qty = Math.max(1, Math.min(512, intv(body, "qty")));
         if (!requireOnline(player, respond)) return;
         // 特殊物品走 SpecialItemService（限量防超卖），原版物品走商店通道
         dev.mcagora.special.SpecialCatalog.Entry special = plugin.specialCatalog().entry(item);

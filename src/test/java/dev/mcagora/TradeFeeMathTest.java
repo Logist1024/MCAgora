@@ -43,4 +43,13 @@ class TradeFeeMathTest {
         assertEquals(0L, b.guildFeeCents());
         assertEquals(9500L, b.sellerNetCents());
     }
+
+    @Test
+    void configurableBaseTaxIsUsedByOverload() {
+        // 2026-12-24：market.base-tax 此前被读取但未使用；重载允许传入配置值（如 3%）。
+        var b = TradeFeeMath.compute(10000L, 30, 5);
+        assertEquals(300L, b.baseTaxCents());
+        assertEquals(50L, b.guildFeeCents());
+        assertEquals(9650L, b.sellerNetCents());
+    }
 }

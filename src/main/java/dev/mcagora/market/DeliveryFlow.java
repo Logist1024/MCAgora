@@ -9,6 +9,8 @@ import org.bukkit.inventory.ItemStack;
  * 投递编排（发货统一模式，§4.6）：主线程把待投递记录发进背包；
  * 发不完/离线 → 邮箱（满则托管，同事务）。启动对账 + 购买/退还后即时泵送。
  * 宁丢勿刷方向：记录先从 pending_deliveries 删除，再发放；发放不完整回填邮箱。
+ * 数量契约：item_bytes 是单件模板，row.quantity() 是件数；解码后强制 amount=1，
+ * 兼容旧版本误把整组 amount 写进 bytes 的历史记录。
  */
 public final class DeliveryFlow {
 
@@ -44,6 +46,7 @@ public final class DeliveryFlow {
                     row.quantity(), row.reason() + "/CORRUPT", System.currentTimeMillis());
             return;
         }
+        item.setAmount(1);
         int total = row.quantity();
         int given = 0;
         Player p = Bukkit.getPlayer(row.owner());
@@ -84,6 +87,7 @@ public final class DeliveryFlow {
             plugin.getLogger().severe("[mail] 不可解析邮箱物品 #" + row.id());
             return;
         }
+        item.setAmount(1);
         int given = 0;
         for (int i = 0; i < row.quantity(); i++) {
             if (player.getInventory().addItem(item.clone()).isEmpty()) {

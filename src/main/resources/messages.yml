@@ -194,12 +194,13 @@ shop:
 
 market:
   usage: "&c用法：/market（浏览）| /market sell <单价> [数量=整组]（手持上架）| /market buy <编号> | /market cancel <编号> | /market mine"
+  invalid-qty: "&c数量无效（正整数）。"
   hand-empty: "&c手上没有物品（上架需手持物品）。"
   list-prompt: "&e上架 &6%item% ×%qty%&e：请在聊天栏输入单价（如 &f25.00&e），30 秒内输入。"
   invalid-price: "&c价格无效（正数，精确到 0.01）。"
   list-ok: "&a已上架 &6%item% ×%qty%&a，单价 &e%price%&a，总价 &e%total%&a（48 小时未售自动下架）。"
   list-limit: "&c挂单已达上限（%max% 单/人）。"
-  escrow-block: "&c你有待领取的托管物品，请先 /mail 清空邮箱后再上架。"
+  escrow-block: "&c你有待领取的市场托管物品，请先用 /mail 领取（邮箱腾空后托管会自动转入）后再上架。"
   not-active: "&c该挂单已下架或已售出。"
   expired: "&c该挂单已过期。"
   self-buy: "&c不能购买自己的挂单。"
@@ -208,7 +209,7 @@ market:
   not-owner: "&c这不是你的挂单。"
   buy-ok: "&a已从 &e%seller% &a购得商品，支付 &e%paid%&a，物品已放入背包（满则进邮箱）。"
   sold-notify: "&a你的挂单已售出，实得 &e%net% &a（税后，已入余额）。"
-  cancel-ok: "&7挂单已取消，物品经邮箱退还。"
+  cancel-ok: "&7挂单已取消，物品将按统一投递退回（在线优先进背包，否则进邮箱/托管）。"
 
 mail:
   usage: "&c用法：/mail（邮箱）| /mail claim <编号> | /mail claim all"

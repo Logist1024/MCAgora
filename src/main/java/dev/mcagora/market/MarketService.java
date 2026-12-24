@@ -27,10 +27,10 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * 玩家市场 = 拍卖行挂单（§4.3/§8.5）：上架免费、每人 10 单、48 小时过期经邮箱退还、
+ * 玩家市场 = 拍卖行挂单（§4.3/§8.5）：上架免费、每人 10 单、48 小时过期/取消后经统一投递退还、
  * 成交同事务（校验→扣买家→计税→卖家实得即时入账→公会抽成入池→买家发货记录），
  * 并驱动交易类任务进度（TaskService.progressTrade，对手方当日去重）。
- * 基础税 = round2(成交额×5%) 入服务器回收；公会抽成经 FundPoolApi（真实实现）入卖家公会资金池。
+ * 基础税 = round2(成交额×market.base-tax)（默认 5%）入服务器回收；公会抽成经 FundPoolApi（真实实现）入卖家公会资金池。
  */
 public final class MarketService {
 
@@ -158,7 +158,7 @@ public final class MarketService {
         });
     }
 
-    // ---------- 取消（免费；物品经邮箱退还） ----------
+    // ---------- 取消（免费；物品经统一投递退还：在线优先背包，否则邮箱/托管） ----------
 
     public CompletableFuture<Result<Void>> cancel(UUID actor, long listingId, long now) {
         return submitMarketTx(conn -> {
@@ -188,7 +188,8 @@ public final class MarketService {
             long total = (long) row.unitPriceCents * row.quantity;
 
             int feePermille = RealFundPool.sellerFeePermille(conn, row.sellerUuid);
-            TradeFeeMath.Breakdown breakdown = TradeFeeMath.compute(total, feePermille);
+            TradeFeeMath.Breakdown breakdown = TradeFeeMath.compute(total,
+                    rules.get().baseTaxPermille(), feePermille);
             if (!Ledger.tryWithdraw(conn, buyer, total)) {
                 return Result.fail("market.insufficient", Money.format(total));
             }
@@ -231,7 +232,7 @@ public final class MarketService {
 
     // ---------- 过期下架清扫（48 小时，§8.5） ----------
 
-    /** 下架过期挂单并经邮箱退还卖家；返回过期数量。 */
+    /** 下架过期挂单并经统一投递退还卖家；返回过期数量。 */
     public CompletableFuture<Integer> sweepExpired(long now) {
         return submitMarketTx(conn -> {
             List<ListingRow> expired = new ArrayList<>();

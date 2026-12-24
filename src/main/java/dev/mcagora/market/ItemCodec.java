@@ -17,6 +17,12 @@ import java.util.Map;
  * 覆盖名称/附魔/耐久等全部 meta），另将 PDC 键值单独导出为附加段做双保险
  * （金币/特殊物品的 PDC 身份必须跨重启保留）。
  * 存入 DB 的是本方法产出的不透明 byte[]，领域层不解析。
+ *
+ * <p><b>数量契约（2026-12-24 修复物品复制）：</b>{@link #encode} 永远只编码
+ * <b>单个</b>物品（amount=1）；数量由投递/挂单记录的 {@code quantity} 单独表示。
+ * 旧版本曾把 amount=qty 的整组物品写进 bytes 又同时记 quantity=qty，导致投递时
+ * 按数量循环、每次发整组（数量平方复制）。{@link DeliveryFlow} 另做单件归一化，
+ * 兼容旧库中已存在的 bytes。</p>
  */
 public final class ItemCodec {
 
@@ -29,6 +35,10 @@ public final class ItemCodec {
 
     /** 主线程调用。 */
     public static byte[] encode(Plugin plugin, ItemStack item) {
+        // 序列化只保留单件模板；数量走 quantity 字段（见类注释的数量契约）。
+        ItemStack unit = item.clone();
+        unit.setAmount(1);
+        item = unit;
         YamlConfiguration yaml = new YamlConfiguration();
         yaml.set("item", item);
         StringBuilder pdc = new StringBuilder();

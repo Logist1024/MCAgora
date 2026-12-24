@@ -65,9 +65,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 /**
- * McAgora — 公会 + 货币基座（P1）+ 领地（P2）+ 商店/市场/任务/邮箱（P3）。
+ * McAgora — 公会 + 货币（P1）+ 领地（P2，v0.5.0 起为主世界按区块）+ 商店/市场/任务/邮箱（P3）
+ * + 特殊物品/网页控制台（P4）。
  * 装配顺序：配置 → SQLite(WAL) → Schema 迁移 → 缓存全量加载（公会/领地/市场）
- * → 领地世界 + 启动对账（租约释放/未投递物品/日结补跑）→ 命令/监听/任务。
+ * → 主世界领地初始化 + 启动对账（租约释放/未投递物品/日结补跑）→ 命令/监听/任务。
  */
 public final class McAgoraPlugin extends JavaPlugin {
 
@@ -244,8 +245,7 @@ public final class McAgoraPlugin extends JavaPlugin {
         specialListener = new SpecialItemListener(this);
         SpecialItemService.ItemEncoder encoder = new SpecialItemService.ItemEncoder() {
             @Override
-            public byte[] encode(dev.mcagora.special.SpecialCatalog.Entry entry, int qty,
-                                 String itemName) {
+            public byte[] encode(dev.mcagora.special.SpecialCatalog.Entry entry) {
                 // 编码在调用方主线程执行；特殊物品为确定性模板（材质/名称/lore/CMD/PDC）
                 var stack = specialListener.build(entry, 1);
                 return dev.mcagora.market.ItemCodec.encode(McAgoraPlugin.this, stack);

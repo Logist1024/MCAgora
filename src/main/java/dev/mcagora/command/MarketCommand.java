@@ -42,8 +42,12 @@ public final class MarketCommand implements TabExecutor {
             case "mine" -> plugin.marketGui().openMine(player, 0);
             case "sell" -> {
                 if (args.length >= 2) {
-                    doListHand(player, args[1],
-                            args.length >= 3 ? parseQty(player, args[2]) : 1);
+                    int qty = 0; // 缺省 = 手持整组（与 GUI/聊天输入路径一致）
+                    if (args.length >= 3) {
+                        qty = parseQty(player, args[2]);
+                        if (qty < 0) return true;
+                    }
+                    doListHand(player, args[1], qty);
                 } else {
                     beginListPrompt(player);
                 }
@@ -77,9 +81,15 @@ public final class MarketCommand implements TabExecutor {
 
     private int parseQty(Player player, String s) {
         try {
-            return Math.max(1, Integer.parseInt(s));
+            int n = Integer.parseInt(s);
+            if (n <= 0) {
+                plugin.messages().send(player, "market.invalid-qty");
+                return -1;
+            }
+            return n;
         } catch (NumberFormatException e) {
-            return 1;
+            plugin.messages().send(player, "market.invalid-qty");
+            return -1;
         }
     }
 

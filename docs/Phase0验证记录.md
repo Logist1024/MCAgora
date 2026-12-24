@@ -2,12 +2,16 @@
 
 | 项目 | 内容 |
 |---|---|
-| 验证日期 | 2026-12-13 |
+| 验证日期 | **2026-12-13**（原始 Phase 0 spike，Linux/aarch64 环境） |
+| 主线基线复核 | **2026-12-17**（Windows/JDK 25 重建 `dev.mcagora` 基线；设计文档/README 中的“2026-12-17”指这次复核，见 `Phase1验收自检表.md` §3） |
+| 后续补验 | 2026-12-19/20 真实 Minecraft 26.1.2 客户端已成功进服并完成人工实测（见 `人工进服实测记录.md`） |
 | 执行环境 | Huawei Cloud EulerOS 3.0 / aarch64 / Linux 6.6 |
 | 结论 | **四步全部通过，无需回退（§11.1 回退策略未触发）** |
 | 关联文档 | 《Minecraft服务器插件设计文档_v1.4.md》§9 / §11.1 / §12.1 |
 
 ---
+
+> **阅读提示**：本文记录的是 **2026-12-13 的原始 Phase 0 spike**（Linux 云端沙箱，`/workspace/...` 路径为当时环境）。2026-12-17 主线在测试服重建基线时再次做了构建/加载/SQLite 冒烟（证据见 Phase 1 验收自检表 §3），因此两份文档的日期差不是笔误；后续真实客户端进服已于 2026-12-19/20 完成。本文保留原始证据，不随当前版本改写。
 
 ## 一、验证结论总表（文档声称 vs 实测）
 
@@ -70,7 +74,7 @@
    - 握手（协议 775，next state=login）→ Login Start（26.1.2 新格式 `String name + UUID profileId`，字段格式经反编译源码 `ServerboundHelloPacket.java` 核实）→ **Set Compression(threshold=256)** → **Login Success(0x02)，客户端进入 PLAY 状态**；
    - 服务器日志佐证：`UUID of player SpikeProbe is 33e4ea75-7cc0-303a-a97b-55c20e5eae48`、`SpikeProbe (/127.0.0.1:55170) lost connection: Disconnected`。
    - 排错过程说明：初次模拟失败系探测脚本自身握手包长度字段少计 1 字节（packet id）所致，修正后通过；期间"静默连接保持 12s+"的对照实验证明服务端网络层完全正常，与服务器无关。
-4. 结论：26.1.2 的握手/登录/PLAY 状态机与协议 775 客户端兼容性在协议层得到实证；**"真实 GUI 客户端进服"留待 Phase 1 交付验收时由持有客户端的操作者复核一次**。
+4. 结论：26.1.2 的握手/登录/PLAY 状态机与协议 775 客户端兼容性在协议层得到实证；**"真实 GUI 客户端进服"留待 Phase 1 交付验收时由持有客户端的操作者复核一次**（后续已于 2026-12-19/20 由真实 26.1.2 客户端补验，见 `人工进服实测记录.md`）。
 
 ### 步骤 4：插件内 SQLite + WAL 冒烟
 
@@ -101,7 +105,7 @@
 | 验证用服务端目录 | `/workspace/server/`（eula=true、生成世界、插件数据库 `plugins/MCAgoraSpike/spike.db`） |
 | JDK 25 | `/workspace/tools/jdk-25.0.5.1+2/` |
 
-> 上述 spike 产物为一次性验证用途；Phase 1 将在正式工程目录中重建完整插件。
+> 上述 spike 产物为一次性验证用途；Phase 1 随后在正式工程目录中重建了完整插件（历史 `plugin/` 独立实现；当前主线为根目录 `src/` 的 `dev.mcagora`，见 README 与进度总览）。
 
 ## 四、结论
 

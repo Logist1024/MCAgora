@@ -562,6 +562,11 @@ public final class GuildService {
 
     public CompletableFuture<Result<Integer>> setFee(int guildId, UUID actor, boolean officer,
                                                      int permille, long now) {
+        // 服务层统一校验（网页 API 与游戏内命令共用本入口）：0~5%，步进 1‰（整数 permille 本身即步进）。
+        // 此前只有游戏内命令经 Money.parsePermille 校验，网页可直接传任意整数。
+        if (permille < 0 || permille > 50) {
+            return CompletableFuture.completedFuture(Result.fail("guild.fee-invalid"));
+        }
         return queue.submitTx(conn -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
