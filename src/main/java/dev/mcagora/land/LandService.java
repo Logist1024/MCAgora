@@ -48,6 +48,8 @@ public final class LandService {
                                    List<Long> releasedPlots) {}
     /** 管理员强制释放的结果：区块 key + 待派发的通知。 */
     public record AdminRelease(long plotKey, List<LandNotice> notices) {}
+    /** 解散/回收结果：已释放区块 key + 需派发给成员的通知。 */
+    public record ReleaseOutcome(List<Long> plots, List<LandNotice> notices) {}
     public record RentResult(long plotKey, String tier, int days, long paidCents,
                              String paidUntilDay) {}
     public record UnrentResult(long plotKey, int refundDays, long refundCents) {}
@@ -357,8 +359,13 @@ public final class LandService {
 
     // ---------- 解散收回 / 启动对账 / 管理员强制释放 ----------
 
-    /** 公会解散后收回名下全部区块：直接删租约（不清容器）。返回已释放 key。 */
+    /** 公会解散后收回名下全部区块（直接删租约，不清容器），返回已释放 key（兼容旧调用）。 */
     public CompletableFuture<List<Long>> releaseByGuild(int guildId, String actor, long now) {
+        return releaseByGuildDetailed(guildId, actor, now).thenApply(ReleaseOutcome::plots);
+    }
+
+    /** 同上，并带回需派发给成员的通知（D-049：解散时也能通知成员）。 */
+    public CompletableFuture<ReleaseOutcome> releaseByGuildDetailed(int guildId, String actor, long now) {
         return submitLandTx(conn -> {
             List<Long> plots = new ArrayList<>();
             List<LandNotice> notices = new ArrayList<>();
@@ -375,8 +382,9 @@ public final class LandService {
                         "plot:" + lease.plotKey, "reason=guild_dissolved guild=" + guildId);
                 patchCacheInTx(conn, lease.plotKey);
             }
-            return Result.success(plots);
-        }).thenApply(r -> r.ok ? r.value : List.<Long>of());
+            return Result.success(new ReleaseOutcome(plots, notices));
+        }).thenApply(r -> r.ok ? r.value
+                : new ReleaseOutcome(List.<Long>of(), List.<LandNotice>of()));
     }
 
     /**

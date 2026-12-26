@@ -491,8 +491,11 @@ public final class GuildCommand implements TabExecutor {
                         }
                         // 名下领地收回（决策 D-043：直接删租约回自由池，不清容器）
                         final int dissolvedGuildId = snap.id();
-                        plugin.land().releaseByGuild(dissolvedGuildId,
-                                player.getUniqueId().toString(), now);
+                        plugin.land().releaseByGuildDetailed(dissolvedGuildId,
+                                        player.getUniqueId().toString(), now)
+                                .thenAccept(o -> plugin.scheduler().sync(() ->
+                                        dev.mcagora.land.LandNotifier.dispatchTo(
+                                                plugin, o.notices(), members)));
                         if (plugin.gui().isViewing(player)) player.closeInventory();
                     }));
             return;

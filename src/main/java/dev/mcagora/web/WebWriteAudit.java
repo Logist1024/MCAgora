@@ -21,6 +21,10 @@ public final class WebWriteAudit {
     public static boolean shouldAudit(String method, String path) {
         if (!"POST".equals(method) || path == null) return false;
         return path.equals("/api/shop/buy")
+                || path.equals("/api/shop/sell")
+                || path.equals("/api/market/list")
+                || path.equals("/api/daily/checkin")
+                || path.equals("/api/mail/claim")
                 || path.equals("/api/guild/execute")
                 || path.equals("/api/land/execute")
                 || path.equals("/api/market/execute");
@@ -39,6 +43,13 @@ public final class WebWriteAudit {
             case "/api/market/execute" -> "market:" + action + " id=" + str(b, "id");
             case "/api/shop/buy" -> "shop:buy item=" + str(b, "item")
                     + " qty=" + shopQty(b);
+            case "/api/shop/sell" -> "shop:sell item=" + str(b, "item")
+                    + " qty=" + str(b, "qty");
+            case "/api/market/list" -> "market:list slot=" + str(b, "slot")
+                    + " qty=" + str(b, "qty") + " unit=" + str(b, "unitPrice");
+            case "/api/daily/checkin" -> "daily:checkin";
+            case "/api/mail/claim" -> "mail:claim " + (b.has("all") && b.get("all").isJsonPrimitive()
+                    && b.get("all").getAsBoolean() ? "all" : "id=" + str(b, "id"));
             default -> path == null ? "?" : path;
         };
     }
@@ -47,7 +58,8 @@ public final class WebWriteAudit {
         return switch (action) {
             case "deposit" -> " amount=" + str(b, "amount");
             case "fee" -> " target=" + str(b, "target") + " permille=" + str(b, "permille");
-            case "kick", "transfer", "invite" -> " player=" + str(b, "player");
+            case "kick", "transfer", "invite", "promote", "demote" -> " player=" + str(b, "player");
+            case "leave" -> "";
             case "dissolve" -> "";
             default -> "";
         };

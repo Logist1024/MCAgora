@@ -67,17 +67,17 @@ public final class LandListener implements Listener {
         return w != null && loc.getWorld() != null && loc.getWorld().equals(w);
     }
 
-    /** 出生点保护区判定（水平距离 < spawnProtectRadius；OP 可绕过）。 */
+    /** 出生点保护区判定（水平距离 < spawnProtectRadius；OP 可绕过；无玩家时按保护处理）。 */
     private boolean inSpawnProtect(Player p, Location loc) {
         LandRules r = plugin.config().land();
         if (r.spawnProtectRadius() <= 0) return false;
-        if (r.opBypass() && p.isOp()) return false;
-        World w = plugin.landWorld();
-        if (w == null) return false;
-        Location spawn = w.getSpawnLocation();
-        double dx = loc.getX() - (spawn.getBlockX() + 0.5);
-        double dz = loc.getZ() - (spawn.getBlockZ() + 0.5);
-        return Math.sqrt(dx * dx + dz * dz) < r.spawnProtectRadius();
+        if (p != null && r.opBypass() && p.isOp()) return false;
+        return r.inSpawnProtect(loc.getX(), loc.getZ());
+    }
+
+    /** 不含 OP 绕过的纯区域判定（爆炸等无玩家来源时使用）。 */
+    private boolean inSpawnZone(Location loc) {
+        return plugin.config().land().inSpawnProtect(loc.getX(), loc.getZ());
     }
 
     // ---------- 权限核心（内存判定，无 IO） ----------
@@ -184,6 +184,12 @@ public final class LandListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketEmpty(PlayerBucketEmptyEvent e) {
         if (!isLandWorld(e.getBlock().getLocation())) return;
+        if (inSpawnProtect(e.getPlayer(), e.getBlock().getLocation())) {
+            e.setCancelled(true);
+            warnOnce(e.getPlayer(), "land.spawn-protected",
+                    plugin.config().land().spawnProtectRadius());
+            return;
+        }
         if (!canInteract(e.getPlayer(), ChunkMath.keyAt(e.getBlock().getX(), e.getBlock().getZ()))) {
             e.setCancelled(true);
             warnOnce(e.getPlayer(), "land.deny-interact");
@@ -193,6 +199,12 @@ public final class LandListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent e) {
         if (!isLandWorld(e.getBlock().getLocation())) return;
+        if (inSpawnProtect(e.getPlayer(), e.getBlock().getLocation())) {
+            e.setCancelled(true);
+            warnOnce(e.getPlayer(), "land.spawn-protected",
+                    plugin.config().land().spawnProtectRadius());
+            return;
+        }
         if (!canInteract(e.getPlayer(), ChunkMath.keyAt(e.getBlock().getX(), e.getBlock().getZ()))) {
             e.setCancelled(true);
             warnOnce(e.getPlayer(), "land.deny-interact");
@@ -201,10 +213,25 @@ public final class LandListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onHangingBreak(HangingBreakByEntityEvent e) {
-        if (!isLandWorld(e.getEntity().getLocation())) return;
+        Location loc = e.getEntity().getLocation();
+        if (!isLandWorld(loc)) return;
         if (!(e.getRemover() instanceof Player p)) return;
-        if (!canInteract(p, ChunkMath.keyAt(
-                e.getEntity().getLocation().getBlockX(), e.getEntity().getLocation().getBlockZ()))) {
+        if (inSpawnProtect(p, loc)) {
+            e.setCancelled(true);
+            warnOnce(p, "land.spawn-protected", plugin.config().land().spawnProtectRadius());
+            return;
+        }
+        if (!canInteract(p, ChunkMath.keyAt(loc.getBlockX(), loc.getBlockZ()))) {
+            e.setCancelled(true);
+        }
+    }
+
+    /** 爆炸/火焰等非玩家来源对出生点悬挂物的破坏（D-049）。 */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onHangingDamage(org.bukkit.event.entity.EntityDamageEvent e) {
+        if (!(e.getEntity() instanceof org.bukkit.entity.Hanging)) return;
+        Location loc = e.getEntity().getLocation();
+        if (isLandWorld(loc) && inSpawnZone(loc)) {
             e.setCancelled(true);
         }
     }
@@ -214,19 +241,25 @@ public final class LandListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent e) {
         e.blockList().removeIf(b -> isLandWorld(b.getLocation())
-                && plugin.land().lease(ChunkMath.keyAt(b.getX(), b.getZ())) != null);
+                && (plugin.land().lease(ChunkMath.keyAt(b.getX(), b.getZ())) != null
+                    || inSpawnZone(b.getLocation())));
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockExplode(BlockExplodeEvent e) {
         e.blockList().removeIf(b -> isLandWorld(b.getLocation())
-                && plugin.land().lease(ChunkMath.keyAt(b.getX(), b.getZ())) != null);
+                && (plugin.land().lease(ChunkMath.keyAt(b.getX(), b.getZ())) != null
+                    || inSpawnZone(b.getLocation())));
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onIgnite(BlockIgniteEvent e) {
         Block b = e.getBlock();
         if (!isLandWorld(b.getLocation())) return;
+        if (inSpawnProtect(e.getPlayer(), b.getLocation())) {
+            e.setCancelled(true);
+            return;
+        }
         if (plugin.land().lease(ChunkMath.keyAt(b.getX(), b.getZ())) == null) return;
         boolean byAllowedPlayer = e.getPlayer() != null
                 && canInteract(e.getPlayer(), ChunkMath.keyAt(b.getX(), b.getZ()))

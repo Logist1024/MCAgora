@@ -315,6 +315,7 @@ public final class LandCommand implements TabExecutor {
             plugin.messages().send(player, "error.internal");
             return;
         }
+        if (!tpAllowed(player, cx, cz)) return;
         player.teleport(LandWorld.tpPoint(world, cx, cz));
         plugin.messages().send(player, "land.tp-success", cx, cz);
     }
@@ -347,8 +348,31 @@ public final class LandCommand implements TabExecutor {
             plugin.messages().send(player, "land.plot-invalid");
             return;
         }
+        if (!tpAllowed(player, c[0], c[1])) return;
         player.teleport(LandWorld.tpPoint(world, c[0], c[1]));
         plugin.messages().send(player, "land.tp-success", c[0], c[1]);
+    }
+
+    /** 传送归属校验（0.6.1 / D-049）：只允许本公会已租区块；高级需会长/干部。 */
+    private boolean tpAllowed(Player player, int cx, int cz) {
+        GuildSnapshot guild = plugin.cache().guildOf(player.getUniqueId());
+        if (guild == null) {
+            plugin.messages().send(player, "land.tp-no-own");
+            return false;
+        }
+        LeaseView lease = plugin.land().lease(ChunkMath.keyOf(cx, cz));
+        if (lease == null || lease.guildId() != guild.id()) {
+            plugin.messages().send(player, "land.not-owner");
+            return false;
+        }
+        if (!lease.isNormal()) {
+            Role role = guild.roleOf(player.getUniqueId());
+            if (role == null || role.rank() < Role.OFFICER.rank()) {
+                plugin.messages().send(player, "land.tp-premium-no-entry");
+                return false;
+            }
+        }
+        return true;
     }
 
     // ---------- 公共 ----------

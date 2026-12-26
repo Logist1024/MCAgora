@@ -34,6 +34,25 @@ public final class LandNotifier {
         }
     }
 
+    /**
+     * 指定收件人派发（用于“解散公会”：此时公会已从缓存移除，不能依赖 cache.guild）。
+     * 仅用于释放类通知（{@code NOTIFY_RELEASE} 不依赖租约快照）。
+     */
+    public static void dispatchTo(McAgoraPlugin plugin, List<LandService.LandNotice> notices,
+                                  java.util.Collection<UUID> recipients) {
+        if (notices == null || notices.isEmpty() || recipients == null || recipients.isEmpty()) return;
+        for (LandService.LandNotice n : notices) {
+            Rendered rendered = renderNotice(n.kind(), n.plotKey(), null, 0);
+            if (rendered == null) continue;
+            String msg = plugin.messages().prefix()
+                    + plugin.messages().raw(rendered.key(), rendered.args().toArray());
+            for (UUID member : recipients) {
+                Player p = Bukkit.getPlayer(member);
+                if (p != null) p.sendMessage(msg);
+            }
+        }
+    }
+
     /** 自动续费模式下资金池可支撑的天数（§8.8；无租约/无租金为 0）。 */
     private static long sustainDays(McAgoraPlugin plugin, LeaseView lease) {
         if (lease == null) return 0;

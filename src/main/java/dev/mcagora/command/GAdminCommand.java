@@ -124,8 +124,11 @@ public final class GAdminCommand implements TabExecutor {
                     plugin.guildCommand().broadcastToUuids(members, "fund.dissolve-refund-broadcast",
                             Money.format(r.value.fundCents()), r.value.leaderName());
                     // 名下领地收回（决策 D-043：直接删租约回自由池，不清容器）
-                    plugin.land().releaseByGuild(snap.id(), actor(sender),
-                            System.currentTimeMillis());
+                    plugin.land().releaseByGuildDetailed(snap.id(), actor(sender),
+                                    System.currentTimeMillis())
+                            .thenAccept(o -> plugin.scheduler().sync(() ->
+                                    dev.mcagora.land.LandNotifier.dispatchTo(
+                                            plugin, o.notices(), members)));
                 }));
     }
 
@@ -247,8 +250,8 @@ public final class GAdminCommand implements TabExecutor {
                 lease.isNormal() ? "普通" : "高级",
                 Money.format(plugin.config().land().rentCents(lease.tier())),
                 owner == null ? "?" : owner.name());
-        plugin.messages().send(sender, "land.info-detail", lease.state(),
-                lease.paidUntilDay(), lease.autoRenew() ? "on" : "off");
+        plugin.messages().send(sender, "land.info-detail", stateText(lease.state()),
+                lease.paidUntilDay(), autoText(lease.autoRenew()));
     }
 
     /** /gadmin landrelease <cx> <cz>：强制释放（审计 GADMIN_LAND_RELEASE；不清容器）。 */
@@ -303,8 +306,8 @@ public final class GAdminCommand implements TabExecutor {
         plugin.messages().send(sender, "land.header");
         for (var v : leases) {
             plugin.messages().send(sender, "land.list-line", v.cx(), v.cz(),
-                    v.isNormal() ? "普通" : "高级", v.paidUntilDay(), v.state(),
-                    v.autoRenew() ? "on" : "off");
+                    v.isNormal() ? "普通" : "高级", v.paidUntilDay(), stateText(v.state()),
+                    autoText(v.autoRenew()));
         }
     }
 
@@ -338,11 +341,31 @@ public final class GAdminCommand implements TabExecutor {
                         if (t != null) plugin.getLogger().warning("[gadmin-giveitem] " + t);
                         return;
                     }
-                    plugin.messages().send(sender, "special.give-done", args[1],
-                            plugin.specialCatalog().entry(args[2].toLowerCase(Locale.ROOT)) == null
-                                    ? args[2] : args[2], qtyF);
+                    String itemName = args[2];
+                    var sEntry = plugin.specialCatalog().entry(args[2].toLowerCase(Locale.ROOT));
+                    if (sEntry != null) itemName = plainName(sEntry.name());
+                    plugin.messages().send(sender, "special.give-done", itemName, qtyF, args[1]);
                     dev.mcagora.market.DeliveryFlow.pump(plugin);
                 }));
+    }
+
+    private static String stateText(String state) {
+        if (state == null) return "?";
+        return switch (state) {
+            case "ACTIVE" -> "正常";
+            case "GRACE" -> "宽限";
+            case "RELEASING" -> "释放中";
+            default -> state;
+        };
+    }
+
+    private static String autoText(boolean auto) {
+        return auto ? "开" : "关";
+    }
+
+    private static String plainName(String s) {
+        return s == null ? "" : s.replaceAll("§[0-9a-fk-or]", "")
+                .replaceAll("&[0-9a-fk-or]", "");
     }
 
     @Override

@@ -4,6 +4,7 @@ import dev.mcagora.McAgoraPlugin;
 import dev.mcagora.gui.ShopGui;
 import dev.mcagora.market.DeliveryService;
 import dev.mcagora.shop.ShopCatalog;
+import dev.mcagora.shop.ShopSellOps;
 import dev.mcagora.util.Money;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -104,6 +105,7 @@ public final class ShopCommand implements TabExecutor {
                         }
                         plugin.messages().send(player, "special.buy-ok", special.name(),
                                 qty, Money.format(r.value.costCents()));
+                        dev.mcagora.economy.BalanceCache.refresh(plugin, uuid);
                         dev.mcagora.market.DeliveryFlow.pump(plugin);
                     }));
             return;
@@ -144,6 +146,7 @@ public final class ShopCommand implements TabExecutor {
             }
             plugin.messages().send(player, "shop.buy-ok", qty,
                     dev.mcagora.market.ItemCodec.ItemName.of(entry.material()), Money.format(cost));
+            dev.mcagora.economy.BalanceCache.refresh(plugin, u.uuid);
             dev.mcagora.market.DeliveryFlow.pump(plugin);
         }));
     }
@@ -171,32 +174,15 @@ public final class ShopCommand implements TabExecutor {
         }
         long sellUnit = entry.sellCents(plugin.config().market().shopSellRate());
         // 主线程清点并移除（带 mcagora PDC 的物品不算：金币/特殊物品不可卖给商店，D-017）
-        int have = 0;
-        ItemStack[] storage = player.getInventory().getStorageContents();
-        for (ItemStack item : storage) {
-            if (item != null && item.getType() == entry.material() && !hasMcAgoraPdc(item)) {
-                have += item.getAmount();
-            }
-        }
+        // 与网页 /api/shop/sell 共用 ShopSellOps，避免两套卖出逻辑分叉。
+        int have = ShopSellOps.countSellable(player, entry.material());
         int qty = Math.min(have, wantQty);
         if (qty <= 0) {
             plugin.messages().send(player, "shop.none-to-sell",
                     dev.mcagora.market.ItemCodec.ItemName.of(entry.material()));
             return;
         }
-        int removed = 0;
-        for (int i = 0; i < storage.length && removed < qty; i++) {
-            ItemStack item = storage[i];
-            if (item == null || item.getType() != entry.material() || hasMcAgoraPdc(item)) continue;
-            int take = Math.min(item.getAmount(), qty - removed);
-            removed += take;
-            if (take >= item.getAmount()) {
-                player.getInventory().setItem(i, null);
-            } else {
-                item.setAmount(item.getAmount() - take);
-                player.getInventory().setItem(i, item);
-            }
-        }
+        int removed = ShopSellOps.removeSellable(player, entry.material(), qty);
         long income = sellUnit * removed;
         final int removedF = removed;
         final long incomeF = income;
@@ -234,12 +220,7 @@ public final class ShopCommand implements TabExecutor {
 
     /** 带 mcagora 命名空间 PDC 的物品不可卖给商店（金币/特殊物品防伪）。 */
     public static boolean hasMcAgoraPdc(ItemStack item) {
-        if (!item.hasItemMeta()) return false;
-        PersistentDataContainer pdc = item.getItemMeta().getPersistentDataContainer();
-        for (NamespacedKey key : pdc.getKeys()) {
-            if ("mcagora".equals(key.getNamespace())) return true;
-        }
-        return false;
+        return ShopSellOps.hasMcAgoraPdc(item);
     }
 
     private ShopCatalog.Entry resolveEntry(Player player, String matName) {

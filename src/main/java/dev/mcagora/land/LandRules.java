@@ -35,6 +35,14 @@ public record LandRules(
         return "PREMIUM".equals(tier) ? premiumRentCents : normalRentCents;
     }
 
+    /** 是否落在出生点保护圈内（水平距离 &lt; spawnProtectRadius；纯函数，便于单测）。 */
+    public boolean inSpawnProtect(double x, double z) {
+        if (spawnProtectRadius <= 0) return false;
+        double dx = x - (spawnX + 0.5);
+        double dz = z - (spawnZ + 0.5);
+        return Math.sqrt(dx * dx + dz * dz) < spawnProtectRadius;
+    }
+
     /** 金额工具：BigDecimal 元 → 分。 */
     public static long cents(BigDecimal amount) {
         return dev.mcagora.util.Money.roundCents(amount);

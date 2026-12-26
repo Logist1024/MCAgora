@@ -1,6 +1,6 @@
 name: McAgora
 main: dev.mcagora.McAgoraPlugin
-version: 0.5.0
+version: 0.6.1
 api-version: '26.1'
 description: Guilds, economy, chunk-based land, market, tasks, special items, web console
 authors: [mcagora]

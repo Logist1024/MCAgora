@@ -51,6 +51,7 @@ public record PluginConfig(
     public static PluginConfig load(JavaPlugin plugin) {
         FileConfiguration c = plugin.getConfig();
         ZoneId tz = ZoneId.of(c.getString("timezone", "Asia/Shanghai"));
+        java.util.List<String> warns = new java.util.ArrayList<>();
 
         BigDecimal rate = new BigDecimal(c.getString("economy.coin-to-balance-rate", "1.0"));
         long starting = dev.mcagora.util.Money.roundCents(
@@ -95,10 +96,10 @@ public record PluginConfig(
                 spawnZ,
                 c.getInt("land.spawn-protect-radius", 16),
                 c.getInt("land.spawn-rent-radius", 128),
-                dev.mcagora.util.Money.roundCents(
-                        new BigDecimal(c.getString("land.rent.normal-per-day", "5.00"))),
-                dev.mcagora.util.Money.roundCents(
-                        new BigDecimal(c.getString("land.rent.premium-per-day", "15.00"))),
+                ConfigGuard.positiveCents(c.getString("land.rent.normal-per-day", "5.00"), 500,
+                        "land.rent.normal-per-day", warns),
+                ConfigGuard.positiveCents(c.getString("land.rent.premium-per-day", "15.00"), 1500,
+                        "land.rent.premium-per-day", warns),
                 c.getInt("land.limits.normal-per-guild", 0),
                 c.getInt("land.limits.premium-per-guild", 0),
                 c.getInt("land.limits.prepaid-days-max", 30),
@@ -109,15 +110,17 @@ public record PluginConfig(
 
         // market/tasks/daily 节（§4/§8.3~8.7，Phase 3）
         MarketRules market = new MarketRules(
-                (int) Math.round(new BigDecimal(c.getString("market.base-tax", "0.05"))
-                        .movePointRight(3).doubleValue()),
+                ConfigGuard.baseTaxPermille(c.getString("market.base-tax", "0.05"), warns),
                 c.getInt("market.max-listings", 10),
                 c.getLong("market.listing-hours", 48L),
                 c.getInt("market.mail-capacity", 36),
                 new BigDecimal(c.getString("shop.sell-rate", "0.60")).doubleValue(),
-                c.getInt("tasks.gather-target", 64),
-                c.getInt("tasks.kill-target", 16),
-                c.getInt("tasks.trade-target", 1),
+                ConfigGuard.atLeastInt(c.getInt("tasks.gather-target", 64), 1, 64,
+                        "tasks.gather-target", warns),
+                ConfigGuard.atLeastInt(c.getInt("tasks.kill-target", 16), 1, 16,
+                        "tasks.kill-target", warns),
+                ConfigGuard.atLeastInt(c.getInt("tasks.trade-target", 1), 1, 1,
+                        "tasks.trade-target", warns),
                 dev.mcagora.util.Money.roundCents(
                         new BigDecimal(c.getString("tasks.reward-gather", "30.00"))),
                 dev.mcagora.util.Money.roundCents(
@@ -130,10 +133,12 @@ public record PluginConfig(
                         new BigDecimal(c.getString("daily.checkin-reward", "20.00"))),
                 dev.mcagora.util.Money.roundCents(
                         new BigDecimal(c.getString("daily.checkin-streak-7", "100.00"))),
-                c.getInt("daily.checkin-streak-days", 7),
+                ConfigGuard.atLeastInt(c.getInt("daily.checkin-streak-days", 7), 1, 7,
+                        "daily.checkin-streak-days", warns),
                 dev.mcagora.util.Money.roundCents(
                         new BigDecimal(c.getString("daily.online-reward", "10.00"))),
-                c.getInt("daily.online-interval-minutes", 30) * 60,
+                ConfigGuard.atLeastInt(c.getInt("daily.online-interval-minutes", 30), 1, 30,
+                        "daily.online-interval-minutes", warns) * 60,
                 dev.mcagora.util.Money.roundCents(
                         new BigDecimal(c.getString("daily.online-daily-cap", "80.00"))));
 
@@ -153,7 +158,8 @@ public record PluginConfig(
         java.util.Map<String, String> modules = new java.util.LinkedHashMap<>();
         if (c.isConfigurationSection("web.modules")) {
             for (String k : c.getConfigurationSection("web.modules").getKeys(false)) {
-                modules.put(k, c.getString("web.modules." + k, "readwrite"));
+                modules.put(k, ConfigGuard.moduleMode(
+                        c.getString("web.modules." + k, "readwrite"), k, warns));
             }
         }
         WebConfig web = new WebConfig(
@@ -183,6 +189,7 @@ public record PluginConfig(
         int keep = Math.max(1, c.getInt("backup.keep", 7));
 
         Path dbFile = plugin.getDataFolder().toPath().resolve(c.getString("storage.file", "mcagora.db"));
+        for (String w : warns) plugin.getLogger().warning("[config] " + w);
         return new PluginConfig(tz, rate, starting, mat, cmd, name, lore, rules, land, market,
                 dropsEnabled, normalMin, normalMax, eliteMin, eliteMax, eliteTypes, dropRange,
                 web, threshold, backupEnabled, backupTime, keep, dbFile);

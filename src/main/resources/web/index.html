@@ -12,17 +12,22 @@
     <span class="brand-mark" aria-hidden="true">⛏</span>
     <span class="brand-text"><b>McAgora</b><small>网页控制台</small></span>
   </div>
-  <div class="header-note" id="headerNote">社交 · 经济 · 领地</div>
+  <div class="header-right">
+    <button class="btn btn-ghost btn-sm" id="btn-help" data-action="open-help" hidden>? 帮助</button>
+    <span class="header-note" id="headerNote">社交 · 经济 · 领地</span>
+  </div>
 </header>
 
 <div class="layout">
   <aside class="sidebar" id="sidebar" hidden>
     <div class="sidebar-title">导航</div>
-    <ul class="nav">
-      <li><a href="#" data-view="overview" id="nav-overview" class="active">总览</a></li>
-      <li><a href="#" data-view="guild" id="nav-guild">公会管理</a></li>
-      <li><a href="#" data-view="land" id="nav-land">领地</a></li>
-      <li><a href="#" data-view="shop" id="nav-shop">商店与市场</a></li>
+    <ul class="nav" id="nav">
+      <li><a href="#" data-view="overview" id="nav-overview"><span class="nav-ico">◎</span>总览</a></li>
+      <li><a href="#" data-view="guild" id="nav-guild"><span class="nav-ico">⚔</span>公会</a></li>
+      <li><a href="#" data-view="land" id="nav-land"><span class="nav-ico">▦</span>领地</a></li>
+      <li><a href="#" data-view="shop" id="nav-shop"><span class="nav-ico">🛒</span>商店与市场</a></li>
+      <li><a href="#" data-view="daily" id="nav-daily"><span class="nav-ico">✓</span>日常</a></li>
+      <li><a href="#" data-view="mail" id="nav-mail"><span class="nav-ico">✉</span>邮箱</a></li>
     </ul>
     <div class="sidebar-note">写操作均需二次确认；涉及背包的操作需游戏内在线。</div>
   </aside>
@@ -31,6 +36,11 @@
     <div id="login" class="panel login-panel">
       <h1 class="page-title">登录</h1>
       <p class="lead">在游戏内执行 <code>/web token</code> 获取令牌（明文只显示一次，聊天栏里可直接点击复制），在此粘贴登录。</p>
+      <ol class="steps">
+        <li><b>游戏内</b> 输入 <code>/web token</code>，复制生成的令牌</li>
+        <li><b>此处</b> 粘贴令牌并点击登录</li>
+        <li><b>进入后</b> 在总览查看资产，租地、买卖、领奖</li>
+      </ol>
       <div class="form-row">
         <input id="token" placeholder="粘贴令牌" autocomplete="off" spellcheck="false">
         <button id="btn-login" class="btn btn-primary">登录</button>
@@ -40,20 +50,24 @@
 
     <div id="app" hidden>
       <div class="userbar">
-        <b id="who"></b>
+        <img id="avatar" class="avatar" alt="" width="36" height="36">
+        <div class="userbar-id"><b id="who"></b><span id="guildTag" class="muted"></span></div>
         <span id="balance" class="pill"></span>
-        <button id="btn-logout" class="btn">退出登录</button>
+        <span class="flex-spacer"></span>
+        <button id="btn-refresh" class="btn btn-sm" data-action="refresh-view">刷新</button>
+        <button id="btn-logout" class="btn btn-sm">退出登录</button>
       </div>
-      <div id="view-overview" class="view"></div>
-      <div id="view-guild" class="view" hidden></div>
-      <div id="view-land" class="view" hidden></div>
-      <div id="view-shop" class="view" hidden></div>
+      <div id="viewRoot"></div>
     </div>
   </main>
 </div>
 
-<footer class="site-footer">McAgora · 内嵌网页控制台（本机专用，默认 127.0.0.1）</footer>
+<footer class="site-footer">
+  <span>McAgora · 内嵌网页控制台（本机专用，默认 127.0.0.1）</span>
+  <span id="appVersion" class="muted"></span>
+</footer>
 <div id="toast" class="toast" hidden></div>
+<div id="modalRoot"></div>
 <script src="/app.js"></script>
 </body>
 </html>

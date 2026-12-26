@@ -157,7 +157,8 @@ public final class MarketCommand implements TabExecutor {
                 }));
     }
 
-    static void giveBackOrMail(McAgoraPlugin plugin, java.util.UUID uuid, ItemStack item) {
+    /** 上架失败退回：在线且背包能放下就回背包，否则进邮箱/托管（网页上架失败复用）。 */
+    public static void giveBackOrMail(McAgoraPlugin plugin, java.util.UUID uuid, ItemStack item) {
         Player p = plugin.getServer().getPlayer(uuid);
         if (p != null && p.isOnline()) {
             var leftover = p.getInventory().addItem(item);
