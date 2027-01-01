@@ -1,0 +1,739 @@
+{
+  "date": "2027-01-01",
+  "server": "4632-Spigot-566f972-690a402 (MC: 26.1.2)",
+  "server_sha256": "95f871fd6d055ba10b5a058768ddad43b0be0286480c8eba435c835c95d5f19c",
+  "plugin_sha256": "3b6c5bd38628d95f88c68287a96a96af87d94b068bc292434a0fe13b87121c6d",
+  "unit": "cents unless explicitly formatted",
+  "suites": {
+    "smoke": {
+      "checks": [
+        {
+          "case": "fresh",
+          "enabled": true,
+          "web": true,
+          "probe": false
+        },
+        {
+          "case": "stop-fresh",
+          "exit": 0,
+          "listeners": 0
+        }
+      ],
+      "final_database": {
+        "smoke": {
+          "integrity": "ok",
+          "schema": 5,
+          "fk_errors": 0,
+          "lab_triggers": 0,
+          "pending": 0,
+          "mail": 0,
+          "escrow": 0,
+          "unresolved": 0
+        }
+      },
+      "server_log_excerpt_utc": {
+        "fresh": [
+          "[06:25:54] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:25:55] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ]
+      }
+    },
+    "failures": {
+      "checks": [
+        {
+          "case": "invalid-file",
+          "enabled": false,
+          "web": false,
+          "probe": false
+        },
+        {
+          "case": "stop-invalid-file",
+          "exit": 0,
+          "listeners": 0
+        },
+        {
+          "case": "missing-world",
+          "enabled": false,
+          "web": false,
+          "probe": false
+        },
+        {
+          "case": "stop-missing-world",
+          "exit": 0,
+          "listeners": 0
+        },
+        {
+          "case": "migration-failure",
+          "enabled": false,
+          "web": false,
+          "probe": false
+        },
+        {
+          "case": "migration-aborted",
+          "partial_schema": false,
+          "balance_blocked": true
+        },
+        {
+          "case": "stop-migration-failure",
+          "exit": 0,
+          "listeners": 0
+        },
+        {
+          "case": "web-bind-failure",
+          "enabled": true,
+          "web": false,
+          "probe": false
+        },
+        {
+          "case": "stop-web-bind-failure",
+          "exit": 0,
+          "listeners": 0
+        },
+        {
+          "case": "after-repair",
+          "enabled": true,
+          "web": true,
+          "probe": false
+        },
+        {
+          "case": "stop-after-repair",
+          "exit": 0,
+          "listeners": 0
+        }
+      ],
+      "final_database": {
+        "faults": {
+          "integrity": "ok",
+          "schema": 5,
+          "fk_errors": 0,
+          "lab_triggers": 0,
+          "pending": 0,
+          "mail": 0,
+          "escrow": 0,
+          "unresolved": 0
+        }
+      },
+      "server_log_excerpt_utc": {
+        "missing-world": [
+          "[06:26:41] [Server thread/ERROR]: [McAgora] McAgora 启动失败，已停止装配并禁用插件：java.lang.IllegalStateException: land.world.name 对应世界尚未加载，拒绝启用领地保护",
+          "[06:26:41] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ],
+        "migration-failure": [
+          "[06:26:58] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_ERROR] SQL error or missing database (table wallet_ops already exists)",
+          "[06:26:58] [Server thread/ERROR]: [McAgora] McAgora 启动失败，已停止装配并禁用插件：java.lang.IllegalStateException: Schema 迁移失败：error.internal",
+          "[06:26:58] [Server thread/INFO]: [McAgora] McAgora disabled",
+          "org.bukkit.command.CommandException: Cannot execute command 'balance' in plugin McAgora v0.7.0-SNAPSHOT - plugin is disabled."
+        ],
+        "web-bind-failure": [
+          "[06:27:16] [Server thread/ERROR]: [McAgora] [web] 网页服务启动失败: java.net.BindException: Address already in use",
+          "[06:27:17] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:27:17] [Server thread/INFO]: 网页服务未启用，请联系管理员。",
+          "[06:27:17] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ],
+        "after-repair": [
+          "[06:27:34] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:27:35] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ],
+        "invalid-file": [
+          "[06:26:21] [Server thread/ERROR]: [McAgora] McAgora 启动失败，已停止装配并禁用插件：java.lang.IllegalStateException: storage.file 须为当前环境下的 .db、.sqlite 或 .sqlite3 文件名，拒绝切库",
+          "[06:26:21] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ]
+      }
+    },
+    "player": {
+      "checks": [
+        {
+          "case": "players",
+          "enabled": true,
+          "web": true
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n0.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "login-B",
+          "width": 390,
+          "protocol": 775,
+          "wallet": "可用余额\n0.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "browser-purchase",
+          "pending": 1,
+          "balance": 1500,
+          "bread": 1
+        },
+        {
+          "case": "desktop-and-touch",
+          "desktop": "15.00 金币",
+          "mobile": "3.00 金币",
+          "mobile_removed": 1
+        },
+        {
+          "case": "stop-players",
+          "exit": 0,
+          "listeners": 0
+        }
+      ],
+      "final_database": {
+        "players": {
+          "integrity": "ok",
+          "schema": 5,
+          "fk_errors": 0,
+          "lab_triggers": 0,
+          "pending": 0,
+          "mail": 0,
+          "escrow": 0,
+          "unresolved": 0
+        }
+      },
+      "server_log_excerpt_utc": {
+        "players": [
+          "[06:24:20] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:24:32] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ]
+      }
+    },
+    "assets": {
+      "checks": [
+        {
+          "case": "assets",
+          "enabled": true,
+          "web": true,
+          "probe": false
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n0.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "login-B",
+          "width": 390,
+          "protocol": 775,
+          "wallet": "可用余额\n0.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "one-slot-and-swap",
+          "amounts": [
+            5,
+            6,
+            5
+          ],
+          "income": 1200,
+          "invalid": [
+            -1,
+            0,
+            7,
+            513
+          ]
+        },
+        {
+          "case": "gui-sell",
+          "remaining": 4,
+          "balance": 602400
+        },
+        {
+          "case": "list-gui-buy",
+          "price": 1000,
+          "tax": 50,
+          "net": 950,
+          "task_each": 3000,
+          "damage": 7,
+          "sharpness": 2,
+          "metadata": [
+            "custom_name",
+            "enchantments",
+            "damage"
+          ]
+        },
+        {
+          "case": "last-item-replay",
+          "wins": 1,
+          "charges": 1,
+          "pdc_eggs": 1,
+          "loser": "special.sold-out"
+        },
+        {
+          "case": "module-revocation"
+        },
+        {
+          "case": "rent-price-change",
+          "fund": 9500,
+          "refund": 2500
+        },
+        {
+          "case": "combat-credit",
+          "cents": 100
+        },
+        {
+          "case": "stop-assets",
+          "exit": 0,
+          "listeners": 0
+        }
+      ],
+      "final_database": {
+        "assets": {
+          "integrity": "ok",
+          "schema": 5,
+          "fk_errors": 0,
+          "lab_triggers": 0,
+          "pending": 0,
+          "mail": 0,
+          "escrow": 0,
+          "unresolved": 0
+        }
+      },
+      "server_log_excerpt_utc": {
+        "assets": [
+          "[06:27:56] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:28:08] [Server thread/INFO]: M1TestA has the following entity data: {components: {\"minecraft:custom_name\": \"M1Marked\"}, count: 6, id: \"minecraft:iron_ingot\"}",
+          "[06:28:10] [Server thread/INFO]: M1TestB has the following entity data: {components: {\"minecraft:enchantments\": {\"minecraft:sharpness\": 2}, \"minecraft:damage\": 7, \"minecraft:custom_name\": \"M1Sword\"}, count: 1, id: \"minecraft:iron_sword\"}",
+          "[06:28:12] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ]
+      }
+    },
+    "delivery": {
+      "checks": [
+        {
+          "case": "delivery",
+          "enabled": true,
+          "web": true,
+          "probe": true
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n0.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "replay-full-bag",
+          "stacks": 36,
+          "mail": 5,
+          "escrow": 2,
+          "debited": 3500
+        },
+        {
+          "case": "claim-audit-failure",
+          "kept": 5,
+          "bag": 62,
+          "claims": 0
+        },
+        {
+          "case": "partial-mail-replay",
+          "actual": 2,
+          "mail": 3,
+          "escrow": 2,
+          "bag": 64
+        },
+        {
+          "case": "gui-escrow-all",
+          "bag": 69,
+          "mail": 0,
+          "escrow": 0
+        },
+        {
+          "case": "disconnect-during-sale",
+          "removed": 0,
+          "balance": 46500,
+          "bag": 5
+        },
+        {
+          "case": "browser-abort-late-settlement",
+          "removed": 2,
+          "credits": 1,
+          "balance": 47100,
+          "bag": 3
+        },
+        {
+          "case": "stop-delivery",
+          "exit": 0,
+          "listeners": 0
+        },
+        {
+          "case": "reload-delivery",
+          "enabled": true,
+          "web": true,
+          "probe": true
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n471.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "restart-and-replay",
+          "balance": 47100,
+          "bread": 67,
+          "mail": 0,
+          "escrow": 0,
+          "deliveries": 5
+        },
+        {
+          "case": "stop-reload-delivery",
+          "exit": 0,
+          "listeners": 0
+        }
+      ],
+      "final_database": {
+        "delivery": {
+          "integrity": "ok",
+          "schema": 5,
+          "fk_errors": 0,
+          "lab_triggers": 0,
+          "pending": 0,
+          "mail": 0,
+          "escrow": 0,
+          "unresolved": 0
+        }
+      },
+      "server_log_excerpt_utc": {
+        "delivery": [
+          "[06:28:40] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:28:49] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab claim audit)",
+          "[06:28:50] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK hold",
+          "[06:28:51] [Server thread/INFO]: [M1Probe] PROBE_OK resume",
+          "[06:28:53] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK hold",
+          "[06:28:53] [Server thread/INFO]: [M1Probe] PROBE_OK resume",
+          "[06:28:54] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ],
+        "reload-delivery": [
+          "[06:29:15] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:29:22] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ]
+      }
+    },
+    "recovery": {
+      "checks": [
+        {
+          "case": "before-interruption",
+          "enabled": true,
+          "web": true,
+          "probe": true
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n0.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "freeze-replay",
+          "available": 1300,
+          "frozen": 700
+        },
+        {
+          "case": "delayed-deny",
+          "removed": 0,
+          "amount": 5,
+          "code": "error.no-permission"
+        },
+        {
+          "case": "delayed-swap",
+          "removed": 0,
+          "amount": 5,
+          "code": "asset.changed"
+        },
+        {
+          "case": "uncertain-before-kill",
+          "state": "APPLYING",
+          "bread": 2,
+          "available": 300,
+          "frozen": 700
+        },
+        {
+          "case": "interrupted-after-save",
+          "exit": -9
+        },
+        {
+          "case": "after-interruption",
+          "enabled": true,
+          "web": true,
+          "probe": true
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n3.00 金币\n冻结：7.00 金币"
+        },
+        {
+          "case": "quarantine-after-kill",
+          "state": "REVIEW",
+          "bread": 2,
+          "reissued": 0
+        },
+        {
+          "case": "verified-resolution",
+          "given": 2,
+          "available": 1000,
+          "frozen": 0
+        },
+        {
+          "case": "stop-after-interruption",
+          "exit": 0,
+          "listeners": 0
+        },
+        {
+          "case": "restored-snapshot",
+          "enabled": true,
+          "web": true,
+          "probe": true
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n10.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "full-directory-restore",
+          "available": 1000,
+          "frozen": 0,
+          "bread": 2,
+          "marked_ingots": 5
+        },
+        {
+          "case": "stop-restored-snapshot",
+          "exit": 0,
+          "listeners": 0
+        }
+      ],
+      "final_database": {
+        "recovery": {
+          "integrity": "ok",
+          "schema": 5,
+          "fk_errors": 0,
+          "lab_triggers": 0,
+          "pending": 0,
+          "mail": 0,
+          "escrow": 0,
+          "unresolved": 0
+        },
+        "restored-copy": {
+          "integrity": "ok",
+          "schema": 5,
+          "fk_errors": 0,
+          "lab_triggers": 0,
+          "pending": 0,
+          "mail": 0,
+          "escrow": 0,
+          "unresolved": 0
+        }
+      },
+      "server_log_excerpt_utc": {
+        "restored-snapshot": [
+          "[06:30:45] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:30:52] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ],
+        "after-interruption": [
+          "[06:30:15] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:30:22] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK resolve",
+          "[06:30:22] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK release",
+          "[06:30:22] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ],
+        "before-interruption": [
+          "[06:29:46] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:29:54] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK freeze",
+          "[06:29:54] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK freeze",
+          "[06:29:55] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK hold",
+          "[06:29:55] [Server thread/INFO]: [M1Probe] PROBE_OK deny",
+          "[06:29:55] [Server thread/INFO]: [M1Probe] PROBE_OK resume",
+          "[06:29:55] [Server thread/INFO]: [M1Probe] PROBE_OK allow",
+          "[06:29:55] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK hold",
+          "[06:29:55] [Server thread/INFO]: [M1Probe] PROBE_OK resume",
+          "[06:29:56] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab final write)",
+          "[06:29:56] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab final write)",
+          "[06:29:56] [McAgora-WriteQueue/ERROR]: [McAgora] [delivery] 投递批次失败，请核对投递凭证",
+          "[06:29:56] [Server thread/INFO]: Saved the game"
+        ]
+      }
+    },
+    "rollback": {
+      "checks": [
+        {
+          "case": "rollback",
+          "enabled": true,
+          "web": true,
+          "probe": true
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n0.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "login-B",
+          "width": 390,
+          "protocol": 775,
+          "wallet": "可用余额\n0.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "guild-rollback",
+          "available": 0,
+          "cached": 0,
+          "fund": 12000,
+          "members": 2
+        },
+        {
+          "case": "sale-rollback",
+          "original": 7,
+          "removed": 3,
+          "returned": 3,
+          "final": 7,
+          "credit": 0
+        },
+        {
+          "case": "listing-rollback",
+          "matched_original_version": true,
+          "active": 0
+        },
+        {
+          "case": "cancel-once",
+          "returned": 3,
+          "final": 7
+        },
+        {
+          "case": "offline-both-injected-time",
+          "days": 31,
+          "checks": 3,
+          "transfers": 0
+        },
+        {
+          "case": "stop-rollback",
+          "exit": 0,
+          "listeners": 0
+        },
+        {
+          "case": "shutdown-drain",
+          "accepted": 16,
+          "committed": 16,
+          "available": 11984,
+          "frozen": 16
+        }
+      ],
+      "final_database": {
+        "rollback": {
+          "integrity": "ok",
+          "schema": 5,
+          "fk_errors": 0,
+          "lab_triggers": 0,
+          "pending": 0,
+          "mail": 0,
+          "escrow": 0,
+          "unresolved": 0
+        }
+      },
+      "server_log_excerpt_utc": {
+        "rollback": [
+          "[06:31:16] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:31:26] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab dissolve)",
+          "[06:31:27] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab seller audit)",
+          "[06:31:28] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab seller audit)",
+          "[06:31:29] [Server thread/INFO]: [M1Probe] PROBE_OK offline",
+          "[06:31:29] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK offline",
+          "[06:31:29] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK offline",
+          "[06:31:29] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK hold",
+          "[06:31:29] [Server thread/INFO]: [M1Probe] PROBE_OK drain",
+          "[06:31:29] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ]
+      }
+    },
+    "interrupted-sale": {
+      "checks": [
+        {
+          "case": "before-sale-stop",
+          "enabled": true,
+          "web": true,
+          "probe": true
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n0.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "runtime-storage",
+          "versions": "sqlite=3.51.3 jdbc=3.51.3.0"
+        },
+        {
+          "case": "unconfirmed-sale",
+          "before": 5,
+          "after": 3,
+          "available": 1500,
+          "queued_bread": 1
+        },
+        {
+          "case": "interrupted-after-save",
+          "exit": -9
+        },
+        {
+          "case": "after-sale-stop",
+          "enabled": true,
+          "web": true,
+          "probe": true
+        },
+        {
+          "case": "login-A",
+          "width": 1366,
+          "protocol": 775,
+          "wallet": "可用余额\n15.00 金币\n冻结：0.00 金币"
+        },
+        {
+          "case": "sale-quarantine-vs-queued",
+          "state": "REVIEW",
+          "returned_ingots": 0,
+          "offline_bread": 1
+        },
+        {
+          "case": "sale-manual-resolution",
+          "returned": 2,
+          "final": 5,
+          "bread": 1,
+          "available": 1500
+        },
+        {
+          "case": "stop-after-sale-stop",
+          "exit": 0,
+          "listeners": 0
+        }
+      ],
+      "final_database": {
+        "interrupted-sale": {
+          "integrity": "ok",
+          "schema": 5,
+          "fk_errors": 0,
+          "lab_triggers": 0,
+          "pending": 0,
+          "mail": 0,
+          "escrow": 0,
+          "unresolved": 0
+        }
+      },
+      "server_log_excerpt_utc": {
+        "after-sale-stop": [
+          "[06:35:09] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:35:16] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK resolve-sale",
+          "[06:35:16] [Server thread/INFO]: [McAgora] McAgora disabled"
+        ],
+        "before-sale-stop": [
+          "[06:34:42] [Server thread/INFO]: [McAgora] McAgora enabled on 4632-Spigot-566f972-690a402 (MC: 26.1.2) (db=mcagora.db)",
+          "[06:34:50] [McAgora-WriteQueue/INFO]: [M1Probe] PROBE_OK database sqlite=3.51.3 jdbc=3.51.3.0",
+          "[06:34:50] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab before reservation)",
+          "[06:34:50] [McAgora-WriteQueue/ERROR]: [McAgora] [delivery] 投递批次失败，请核对投递凭证",
+          "[06:34:50] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab after removal)",
+          "[06:34:50] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab after removal)",
+          "[06:34:50] [McAgora-WriteQueue/ERROR]: [McAgora] [queue] 任务失败: org.sqlite.SQLiteException: [SQLITE_CONSTRAINT_TRIGGER] A RAISE function within a trigger fired, causing the SQL statement to abort (M1 lab after removal)",
+          "[06:34:51] [Server thread/INFO]: Saved the game"
+        ]
+      }
+    }
+  }
+}

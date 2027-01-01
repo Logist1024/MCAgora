@@ -1,0 +1,156 @@
+{
+  "engine": "158.0.8127.0",
+  "urls": [],
+  "errors": [],
+  "touch": [
+    {
+      "width": 320,
+      "height": 568,
+      "settled": {
+        "w": 320,
+        "h": 568,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 416,
+        "navTop": 499,
+        "title": "为林场采集云杉原木"
+      },
+      "new": {
+        "w": 320,
+        "h": 568,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 445,
+        "navTop": 499,
+        "title": "为镇北林场收集修缮旧木桥需要的云杉原木"
+      },
+      "status": "OK"
+    },
+    {
+      "width": 360,
+      "height": 640,
+      "settled": {
+        "w": 360,
+        "h": 640,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 478,
+        "navTop": 571,
+        "title": "为林场采集云杉原木"
+      },
+      "new": {
+        "w": 360,
+        "h": 640,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 507,
+        "navTop": 571,
+        "title": "为镇北林场收集修缮旧木桥需要的云杉原木"
+      },
+      "status": "OK"
+    },
+    {
+      "width": 375,
+      "height": 667,
+      "settled": {
+        "w": 375,
+        "h": 667,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 478,
+        "navTop": 598,
+        "title": "为林场采集云杉原木"
+      },
+      "new": {
+        "w": 375,
+        "h": 667,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 507,
+        "navTop": 598,
+        "title": "为镇北林场收集修缮旧木桥需要的云杉原木"
+      },
+      "status": "OK"
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "settled": {
+        "w": 390,
+        "h": 844,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 478,
+        "navTop": 775,
+        "title": "为林场采集云杉原木"
+      },
+      "new": {
+        "w": 390,
+        "h": 844,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 507,
+        "navTop": 775,
+        "title": "为镇北林场收集修缮旧木桥需要的云杉原木"
+      },
+      "status": "OK"
+    },
+    {
+      "width": 412,
+      "height": 915,
+      "settled": {
+        "w": 412,
+        "h": 915,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 478,
+        "navTop": 846,
+        "title": "为林场采集云杉原木"
+      },
+      "new": {
+        "w": 412,
+        "h": 915,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 507,
+        "navTop": 846,
+        "title": "为镇北林场收集修缮旧木桥需要的云杉原木"
+      },
+      "status": "OK"
+    },
+    {
+      "width": 430,
+      "height": 932,
+      "settled": {
+        "w": 430,
+        "h": 932,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 478,
+        "navTop": 863,
+        "title": "为林场采集云杉原木"
+      },
+      "new": {
+        "w": 430,
+        "h": 932,
+        "xOverflow": 0,
+        "small": 0,
+        "cta": 507,
+        "navTop": 863,
+        "title": "为镇北林场收集修缮旧木桥需要的云杉原木"
+      },
+      "status": "OK"
+    }
+  ],
+  "contrast": {
+    "f1e8d5-1b2832": 12.35,
+    "aabac4-1b2832": 7.54,
+    "53c9aa-1b2832": 7.38,
+    "e9b85f-1b2832": 8.23,
+    "53c9aa-22423f": 5.37,
+    "102622-53c9aa": 7.79,
+    "aabac4-293a46": 5.89,
+    "89cf75-1b2832": 8.05,
+    "ef776f-1b2832": 5.4
+  }
+}

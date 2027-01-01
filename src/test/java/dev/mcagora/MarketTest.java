@@ -4,14 +4,15 @@ import dev.mcagora.land.LeaseView;
 import dev.mcagora.market.DeliveryService;
 import dev.mcagora.market.MarketService;
 import dev.mcagora.support.TestEnv;
+import dev.mcagora.util.Result;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -192,6 +193,50 @@ class MarketTest {
     }
 
     @Test
+    void claimAuditFailureKeepsMail() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            var owner = TestEnv.uuid(1);
+            env.seed(owner, "tester", NOW);
+            assertTrue(env.queue.joinNow(c -> {
+                DeliveryService.mailInsert(c, owner, ITEM_A, "铁锭", 2, "TEST", NOW);
+                return Result.success(null);
+            }).ok);
+            var before = env.delivery.mailOf(owner).get(5, TimeUnit.SECONDS);
+            assertEquals(1, before.size());
+            long id = before.getFirst().id();
+            assertTrue(env.queue.joinNow(c -> {
+                try (var s = c.createStatement()) {
+                    s.execute("""
+                            CREATE TEMP TRIGGER m1_claim_fail BEFORE INSERT ON audit_log
+                            WHEN NEW.action = 'MAIL_CLAIM'
+                            BEGIN SELECT RAISE(ABORT, 'M1 test: reject claim audit'); END
+                            """);
+                }
+                return Result.success(null);
+            }).ok);
+            var failed = env.delivery.claim(owner, id, TestEnv.uuid(20), NOW, Runnable::run,
+                    row -> { throw new AssertionError("审计失败不应触及背包"); }).get(5, TimeUnit.SECONDS);
+            assertEquals("error.internal", failed.code);
+            assertTrue(TestEnv.awaitOk(env.delivery.receipts(owner, null)).value.isEmpty());
+            var counts = env.queue.joinNow(c -> {
+                try (var s = c.createStatement(); var rs = s.executeQuery(
+                        "SELECT COUNT(*) FROM audit_log WHERE action='MAIL_CLAIM'")) {
+                    rs.next();
+                    return Result.success(java.util.List.of(rs.getInt(1), DeliveryService.mailCount(c, owner)));
+                }
+            });
+            assertTrue(counts.ok);
+            assertEquals(0, counts.value.get(0));
+            assertEquals(1, counts.value.get(1), "领取审计失败必须保留原邮件");
+            var kept = env.delivery.mailOf(owner).get(5, TimeUnit.SECONDS).getFirst();
+            assertEquals(id, kept.id());
+            assertEquals(owner, kept.owner());
+            assertArrayEquals(ITEM_A, kept.itemBytes());
+            assertEquals(2, kept.quantity());
+        }
+    }
+
+    @Test
     void mailCapacityBoundaryAndOverflow() throws Exception {
         try (TestEnv env = TestEnv.create()) {
             env.seed(TestEnv.uuid(1), "packrat", 0);
@@ -220,8 +265,10 @@ class MarketTest {
             assertTrue(escrow);
             // 领取 2 件 → 托管自动转入
             var mailRows = env.delivery.mailOf(TestEnv.uuid(1)).get(5, TimeUnit.SECONDS);
-            env.delivery.takeMail(TestEnv.uuid(1), mailRows.get(0).id(), NOW).get(5, TimeUnit.SECONDS);
-            env.delivery.takeMail(TestEnv.uuid(1), mailRows.get(1).id(), NOW).get(5, TimeUnit.SECONDS);
+            for (int i = 0; i < 2; i++) {
+                TestEnv.awaitOk(env.delivery.claim(TestEnv.uuid(1), mailRows.get(i).id(), TestEnv.uuid(20 + i),
+                        NOW, Runnable::run, row -> () -> true));
+            }
             env.delivery.escrowSweep(NOW).get(5, TimeUnit.SECONDS);
             mail = env.queue.joinNow(conn ->
                     dev.mcagora.util.Result.success((long) DeliveryService.mailCount(conn, TestEnv.uuid(1)))).value;
@@ -251,13 +298,12 @@ class MarketTest {
                     100, NOW));
             TestEnv.awaitOk(env.market.buy(TestEnv.uuid(2), listed.value.listingId(), NOW));
             // 统一模式：待投递记录落库后，无论买家在线与否均不丢——
-            // 投递失败/离线的物品经 DeliveryService.overflow 回填进邮箱（或满则托管）
+            // 投递失败/离线的物品经 DeliveryService.pump 回填进邮箱（或满则托管）
             var pending = env.delivery.takeUndeliveredBatch(10).get(5, TimeUnit.SECONDS);
             assertEquals(1, pending.size());
-            var row = pending.get(0);
             // 模拟"背包放不下"：溢出回邮箱
-            env.delivery.overflow(row.owner(), row.itemBytes(), row.itemName(), row.quantity(),
-                    row.reason(), NOW).get(5, TimeUnit.SECONDS);
+            var delivered = TestEnv.awaitOk(env.delivery.pump(10, Runnable::run, row -> () -> false));
+            assertEquals("MAILED", delivered.value.getFirst().state());
             var mail = env.delivery.mailOf(TestEnv.uuid(2)).get(5, TimeUnit.SECONDS);
             assertEquals(1, mail.size());
             assertEquals("铁锭", mail.get(0).itemName());

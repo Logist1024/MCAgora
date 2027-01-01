@@ -1,19 +1,15 @@
 # McAgora 配置（数值默认值对照设计文档 §8；运行期可用 /gadmin reload 重载）
-# 注意：抽成费率等已写入数据库的公会数据不受 reload 影响，reload 只影响默认值/开关/阈值。
+# -Dmcagora.profile=development 或 test 使用 profiles/<环境>/ 下独立配置、库和备份；默认 production 保留原目录。
+# storage.file、timezone、land.world.name、web（modules 除外）变更须重启；重载失败保留原运行配置。
+# 货币以分存储，金额最多两位小数，费率最多三位；无效字段日志提示回退值。实体金币相关旧键不再读取。
 
 timezone: Asia/Shanghai        # 每日任务（预警公告去重/备份）所用时区
 
-economy:
-  coin-to-balance-rate: 1.0    # 1 枚金币物品 = 1.00 余额（1:1，可配置，§8.3）
-  starting-balance: 0.00       # 新玩家初始余额
-
-coin-item:
-  material: GOLD_NUGGET        # 自定义"金币"的基底材质（非原版金锭，§4.4）
-  custom-model-data: 20260101  # 自定义模型数据（资源包据此渲染专属贴图）
-  name: "&6金币"
-  lore:
-    - "&7 McAgora 服务器法定货币"
-    - "&8 /balance deposit 存入余额"
+# 仅 development/test 的样板查看者；修改后重启。双空默认不下发，使用原版物品。
+preview-pack:
+  mode: recommended           # 'off' / recommended / required（强制要求，拒收可能断开）
+  url: ''                     # 客户端可访问的 HTTPS .zip 直链，不能填回环地址或网页首页
+  sha1: ''                    # 对应 ZIP 文件的 40 位 SHA-1
 
 guild:
   name-min: 2
@@ -74,15 +70,16 @@ daily:
   checkin-reward: 20.00        # 每日签到（§8.6）
   checkin-streak-7: 100.00     # 连续第 7 天（14/21 同理）
   checkin-streak-days: 7
-  online-reward: 10.00         # 每 30 分钟
+  online-reward: 10.00         # 每 30 分钟，必须 > 0；设 online-daily-cap: 0 可停发
   online-interval-minutes: 30
   online-daily-cap: 80.00      # 每日在线奖励上限
 
 drops:
-  enabled: true                # 打怪掉落金币物品（§8.7）
-  normal-min: 1                # 普通怪 1~3 枚
+  enabled: true                # 击杀收益直接记入钱包，不生成实体金币
+  chance-percent: 50           # 每次合规击杀获得奖励的概率（0~100，试玩默认）
+  normal-min: 1                # 普通怪 1~3 金币
   normal-max: 3
-  elite-min: 10                # 精英怪 10~20 枚
+  elite-min: 10                # 精英怪 10~20 金币
   elite-max: 20
   elite-types:                 # "精英怪"清单（裁决 D-018）
     - WITHER
@@ -99,13 +96,7 @@ backup:
   # 备份目录固定为插件数据目录下的 backups/（WAL checkpoint 后拷贝主库文件）
 
 storage:
-  file: mcagora.db             # 相对插件数据目录
-
-debug: false                       # 预留：当前无代码读取
-
-special:
-  catalog-file: special-items.yml   # 特殊物品目录（§6/§8.9；预留：加载文件名当前写死 special-items.yml，未读取此键）
-  shop-category: true               # 预留：商店 GUI 的"特殊物品"分类尚未实现，当前无代码读取（人工实测 §7-11）
+  file: mcagora.db             # 当前运行环境内的数据库文件名（.db / .sqlite / .sqlite3，不含路径）
 
 web:
   enabled: true                     # 内嵌网页服务（§11.6，同 JVM 同一串行写队列）

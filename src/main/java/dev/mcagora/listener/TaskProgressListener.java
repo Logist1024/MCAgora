@@ -14,23 +14,20 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.GameMode;
 
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 每日任务进度监听（§4.5）：采集（破坏方块）与击杀（玩家或其驯服生物击杀敌对生物）。
  * 高频事件只做内存累加（§P1 约束 7），每 30 秒/退服时经串行队列落库；
- * 崩溃最多丢 30 秒进度。创造模式不计进度（§4.5 防刷）。
+ * 未落库的缓冲在进程崩溃时可能丢失。创造模式不计进度（§4.5 防刷）。
  * 交易进度由 MarketService 成交事务回调驱动（不在本监听）。
  * 任务刚完成时给在线玩家发聊天提示（D-034；落库才有结果，最多延迟 30 秒）。
  */
 public final class TaskProgressListener implements Listener {
 
     private final McAgoraPlugin plugin;
-    /** uuid → [gather, kill] 内存缓冲（仅主线程读写）。 */
-    private final Map<UUID, long[]> buffer = new ConcurrentHashMap<>();
+    private final ProgressBuffer buffer = new ProgressBuffer();
 
     public TaskProgressListener(McAgoraPlugin plugin) {
         this.plugin = plugin;
@@ -40,7 +37,7 @@ public final class TaskProgressListener implements Listener {
     public void onBreak(BlockBreakEvent e) {
         Player p = e.getPlayer();
         if (p.getGameMode() == GameMode.CREATIVE) return;
-        buffer.computeIfAbsent(p.getUniqueId(), k -> new long[2])[0]++;
+        buffer.record(p.getUniqueId(), TaskService.TYPE_GATHER, System.currentTimeMillis(), plugin.config().timezone());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -60,32 +57,39 @@ public final class TaskProgressListener implements Listener {
             killer = shooter;
         }
         if (killer == null || killer.getGameMode() == GameMode.CREATIVE) return;
-        buffer.computeIfAbsent(killer.getUniqueId(), k -> new long[2])[1]++;
+        buffer.record(killer.getUniqueId(), TaskService.TYPE_KILL, System.currentTimeMillis(), plugin.config().timezone());
     }
 
     /** 周期落库（主线程调度）：把内存缓冲经串行队列写入任务进度；有任务刚完成时发聊天提示。 */
     public void flush() {
-        long now = System.currentTimeMillis();
-        for (Map.Entry<UUID, long[]> en : buffer.entrySet()) {
-            UUID uuid = en.getKey();
-            long[] counts = en.getValue();
-            if (counts[0] > 0) {
-                int delta = (int) Math.min(counts[0], Integer.MAX_VALUE);
-                counts[0] = 0;
-                tellIfDone(uuid, plugin.tasks().flushProgress(uuid, TaskService.TYPE_GATHER, delta, now));
-            }
-            if (counts[1] > 0) {
-                int delta = (int) Math.min(counts[1], Integer.MAX_VALUE);
-                counts[1] = 0;
-                tellIfDone(uuid, plugin.tasks().flushProgress(uuid, TaskService.TYPE_KILL, delta, now));
+        flush(null);
+    }
+
+    private void flush(UUID owner) {
+        for (var batch : buffer.take(owner)) {
+            UUID uuid = batch.key().owner();
+            if (TaskService.TYPE_GATHER.equals(batch.key().type())) {
+                tellIfDone(uuid, plugin.tasks().flushProgress(uuid, TaskService.TYPE_GATHER,
+                        batch.delta(), batch.at()), batch, owner == null);
+            } else {
+                tellIfDone(uuid, plugin.tasks().flushProgress(uuid, TaskService.TYPE_KILL,
+                        batch.delta(), batch.at()), batch, owner == null);
             }
         }
     }
 
-    private void tellIfDone(UUID uuid, CompletableFuture<Result<TaskService.FlushOutcome>> flush) {
-        flush.whenComplete((r, t) -> plugin.scheduler().sync(() -> {
-            if (t == null && r != null && r.ok) tellOutcome(uuid, r.value.done());
-        }));
+    private void tellIfDone(UUID uuid, CompletableFuture<Result<TaskService.FlushOutcome>> flush,
+                            ProgressBuffer.Batch batch, boolean notify) {
+        flush.whenComplete((r, t) -> {
+            if (t != null || r == null || "error.uncertain".equals(r.code)) {
+                plugin.getLogger().severe("[tasks] 进度提交结果不明，请核查：" + batch.key().day() + " " + batch.key().type());
+            } else if (!r.ok) {
+                buffer.restore(batch);
+                plugin.getLogger().warning("[tasks] 进度未写入，已退回内存缓冲，若停服将丢失：" + r.code);
+            } else if (notify) {
+                plugin.scheduler().sync(() -> tellOutcome(uuid, r.value.done()));
+            }
+        });
     }
 
     /** 任务刚完成时给在线玩家发聊天提示（主线程调用；玩家不在线则不补发）。 */
@@ -103,14 +107,6 @@ public final class TaskProgressListener implements Listener {
 
     /** 退服：立即落库并清理缓冲（人要走了，不发完成提示）。 */
     public void flushAndDrop(UUID uuid) {
-        long[] counts = buffer.remove(uuid);
-        if (counts == null) return;
-        long now = System.currentTimeMillis();
-        if (counts[0] > 0) {
-            plugin.tasks().flushProgress(uuid, TaskService.TYPE_GATHER, (int) counts[0], now);
-        }
-        if (counts[1] > 0) {
-            plugin.tasks().flushProgress(uuid, TaskService.TYPE_KILL, (int) counts[1], now);
-        }
+        flush(uuid);
     }
 }

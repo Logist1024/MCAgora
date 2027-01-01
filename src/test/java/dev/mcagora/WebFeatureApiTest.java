@@ -70,7 +70,8 @@ class WebFeatureApiTest {
         int end = s.indexOf("private void marketListCreate(", at);
         assertTrue(end > at);
         String body = s.substring(at, end);
-        assertTrue(body.contains("requireOnline(player, respond)"), "背包接口必须在线校验");
+        assertTrue(body.contains("!p.isOnline()") && body.contains("p.hasPermission("), "背包快照前核对在线状态和权限");
+        assertFalse(s.contains(".get(3,"), "背包流程不能因入口阻塞等待超时而截断后续结算");
         assertTrue(body.contains("inventory.snapshot(p)"), "背包快照应走 WebInventoryBridge");
     }
 }

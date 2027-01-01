@@ -14,10 +14,10 @@ import dev.mcagora.command.ShopCommand;
 import dev.mcagora.command.WebCommand;
 import dev.mcagora.config.Messages;
 import dev.mcagora.config.PluginConfig;
+import dev.mcagora.config.RuntimeFiles;
 import dev.mcagora.db.Database;
 import dev.mcagora.db.Schema;
 import dev.mcagora.db.WriteQueue;
-import dev.mcagora.economy.CoinItem;
 import dev.mcagora.economy.Ledger;
 import dev.mcagora.guild.GuildService;
 import dev.mcagora.gui.GuildPanel;
@@ -36,7 +36,10 @@ import dev.mcagora.market.DeliveryService;
 import dev.mcagora.market.ItemCodec;
 import dev.mcagora.market.MarketService;
 import dev.mcagora.market.RealFundPool;
+import dev.mcagora.preview.PreviewMenus;
 import dev.mcagora.shop.ShopCatalog;
+import dev.mcagora.shop.TradeActions;
+import dev.mcagora.application.PlayerHub;
 import dev.mcagora.special.SpecialCatalog;
 import dev.mcagora.special.SpecialItemListener;
 import dev.mcagora.special.SpecialItemService;
@@ -58,11 +61,12 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * McAgora — 公会 + 货币（P1）+ 领地（P2，v0.5.0 起为主世界按区块）+ 商店/市场/任务/邮箱（P3）
@@ -73,7 +77,7 @@ import java.util.List;
 public final class McAgoraPlugin extends JavaPlugin {
 
     private volatile PluginConfig config;
-    private Messages messages;
+    private volatile Messages messages;
     private DataCache cache;
     private Database db;
     private WriteQueue queue;
@@ -82,6 +86,11 @@ public final class McAgoraPlugin extends JavaPlugin {
     private LandService land;
     private DeliveryService delivery;
     private MarketService market;
+    private TradeActions trades;
+    private PlayerHub playerHub;
+
+    public TradeActions trades() { return trades; }
+    public PlayerHub playerHub() { return playerHub; }
     private TaskService taskService;
     private DailyService daily;
     private volatile ShopCatalog shopCatalog;
@@ -92,7 +101,10 @@ public final class McAgoraPlugin extends JavaPlugin {
     private WebSupport.SessionManager webSessions;
     private WebSupport.ConfirmTokens webConfirms;
     private WebServer webServer;
-    private CoinItem coinItem;
+    private Path runtimeFolder;
+    private String profile;
+    private PreviewMenus preview;
+    private boolean running;
     private Prompts prompts;
     private GuildCommand guildCommand;
     private BalanceCommand balanceCommand;
@@ -135,10 +147,30 @@ public final class McAgoraPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        if (!getDataFolder().exists()) getDataFolder().mkdirs();
-        saveDefaultConfig();
+        try {
+            openStorage();
+            long now = System.currentTimeMillis();
+            Startup.start(queue, conn -> {
+                Schema.migrate(db, now);
+                return Result.success(null);
+            }, this::initialize, this::activate);
+            running = true;
+            getLogger().info("McAgora enabled on " + getServer().getVersion()
+                    + " (db=" + config.dbFile().getFileName() + ")");
+        } catch (Exception | LinkageError e) {
+            getLogger().severe("McAgora 启动失败，已停止装配并禁用插件：" + e);
+            getServer().getPluginManager().disablePlugin(this);
+        }
+    }
+
+    public Path runtimeFolder() { return runtimeFolder; }
+
+    private void openStorage() throws Exception {
+        profile = System.getProperty("mcagora.profile", "production");
+        runtimeFolder = RuntimeFiles.directory(getDataFolder().toPath(), profile);
+        Files.createDirectories(runtimeFolder);
+        getLogger().info("[config] 运行环境：" + profile);
         syncConfig("config.yml");
-        reloadConfig();
         config = PluginConfig.load(this);
         syncConfig("messages.yml");
         messages = Messages.load(this);
@@ -146,55 +178,17 @@ public final class McAgoraPlugin extends JavaPlugin {
         prompts = new Prompts();
         scheduler = new Scheduler(this);
 
-        try {
-            db = Database.open(config.dbFile(), 2);
-        } catch (Exception | LinkageError e) {
-            // LinkageError 需显式捕获：native 驱动加载失败抛的是 Error 而非 Exception
-            getLogger().severe("无法打开 SQLite 数据库: " + e);
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
+        db = Database.open(config.dbFile(), 2);
         queue = new WriteQueue(db, getLogger());
-        try {
-            long now = System.currentTimeMillis();
-            queue.joinNow(conn -> {
-                Schema.migrate(db, now);
-                return Result.success(null);
-            });
-        } catch (Exception e) {
-            getLogger().severe("Schema 迁移失败: " + e);
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
+    }
 
+    private void initialize() throws Exception {
         ledger = new Ledger(db, queue, cache, getLogger());
         guilds = new GuildService(db, queue, cache, () -> config.rules());
         land = new LandService(db, queue, () -> config.land(), () -> config.timezone(),
                 cache::putGuild);
-        try {
-            guilds.loadCacheNow();
-            land.loadCacheNow();
-        } catch (Exception e) {
-            getLogger().severe("缓存加载失败: " + e);
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
-
-        // 领地就在主世界（决策 D-039）：不创建独立世界，不修改主世界边界
-        // 启动对账（决策 D-043）：遗留 RELEASING 中间态直接删行；解散公会残留租约补释放（均不清容器）
-        long bootNow = System.currentTimeMillis();
-        land.reconcileOnBoot(bootNow).thenAccept(plots ->
-                getLogger().info("[land] 启动对账：清理遗留租约 " + plots.size() + " 块（不清容器）"));
-        // 错过的日结补跑（§5.5：依据持久化 last_settled_day，幂等）
-        land.settleAll(bootNow).whenComplete((report, t) -> scheduler.sync(() -> {
-            if (t != null) {
-                getLogger().warning("[land] 启动日结失败: " + t);
-                return;
-            }
-            dev.mcagora.land.LandNotifier.dispatch(this, report.notices());
-        }));
-
-        coinItem = new CoinItem(this, () -> config);
+        guilds.loadCacheNow();
+        land.loadCacheNow();
         gui = new GuildPanel(this);
         landMap = new LandMapPanel(this);
         shopGui = new ShopGui(this);
@@ -213,13 +207,7 @@ public final class McAgoraPlugin extends JavaPlugin {
         taskService = new TaskService(db, queue, () -> config.market(),
                 () -> config.timezone(), cache);
         daily = new DailyService(db, queue, () -> config.market(), () -> config.timezone(), cache);
-        try {
-            market.loadCacheNow();
-        } catch (Exception e) {
-            getLogger().severe("市场缓存加载失败: " + e);
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
+        market.loadCacheNow();
         shopCatalog = loadShopCatalog();
         itemNames = loadItemNames();
 
@@ -231,15 +219,6 @@ public final class McAgoraPlugin extends JavaPlugin {
         marketCommand = new MarketCommand(this);
         mailCommand = new MailCommand(this);
         dailyCommand = new DailyCommand(this);
-        register("balance", balanceCommand);
-        register("guild", guildCommand);
-        register("gadmin", gadminCommand);
-        register("land", landCommand);
-        register("shop", shopCommand);
-        register("market", marketCommand);
-        register("mail", mailCommand);
-        register("checkin", dailyCommand);
-        register("tasks", dailyCommand);
         // Phase 4：特殊物品 + 网页
         specialCatalog = loadSpecialCatalog();
         specialListener = new SpecialItemListener(this);
@@ -257,17 +236,53 @@ public final class McAgoraPlugin extends JavaPlugin {
                         specialListener.build(entry, 1));
             }
         };
-        specials = new SpecialItemService(db, queue, () -> specialCatalog, encoder);
-        getServer().getPluginManager().registerEvents(specialListener, this);
+        specials = new SpecialItemService(db, queue, () -> specialCatalog, encoder, cache);
+        var clock = java.time.Clock.system(config.timezone());
+        trades = new TradeActions(this, clock);
+        playerHub = new PlayerHub(queue, clock);
         webCommand = new WebCommand(this);
-        register("web", webCommand);
         webTokens = new TokenService(queue, () -> config.web().tokenDays());
         webSessions = new WebSupport.SessionManager(config.web().sessionHours() * 3_600_000L);
         webConfirms = new WebSupport.ConfirmTokens(60_000L);
+        // 这里只等待不依赖 Bukkit 回调的队列任务；失败必须阻断入口。
+        long bootNow = System.currentTimeMillis();
+        Startup.require(delivery.recover(bootNow).get(30, TimeUnit.SECONDS), "投递恢复");
+        Startup.require(trades.service().recover().get(30, TimeUnit.SECONDS), "交易恢复");
+        var plots = land.reconcileOnBoot(bootNow).get(30, TimeUnit.SECONDS);
+        getLogger().info("[land] 启动对账：清理遗留租约 " + plots.size() + " 块（不清容器）");
+        var report = land.settleAll(bootNow).get(30, TimeUnit.SECONDS);
+        dev.mcagora.land.LandNotifier.dispatch(this, report.notices());
+    }
+
+    private void activate() {
+        register("balance", balanceCommand);
+        register("guild", guildCommand);
+        register("gadmin", gadminCommand);
+        register("land", landCommand);
+        register("shop", shopCommand);
+        register("market", marketCommand);
+        register("mail", mailCommand);
+        register("checkin", dailyCommand);
+        register("tasks", dailyCommand);
+        preview = PreviewMenus.install(this, profile);
+        if ("production".equals(profile)) {
+            var command = getCommand("m2menu");
+            command.setPermission("mcagora.preview.disabled");
+            command.setExecutor((sender, cmd, label, args) -> {
+                sender.sendMessage("当前环境未开放样板。");
+                return true;
+            });
+        }
         PluginWebApi webApi = new PluginWebApi(this, webTokens, webConfirms,
                 () -> config.web().modules());
         startWeb(webApi);
+        if (webServer != null) register("web", webCommand);
+        else getCommand("web").setExecutor((sender, cmd, label, args) -> {
+            sender.sendMessage("网页服务未启用，请联系管理员。");
+            return true;
+        });
 
+        getServer().getPluginManager().registerEvents(specialListener, this);
         getServer().getPluginManager().registerEvents(new MenuListener(this), this);
         getServer().getPluginManager().registerEvents(new dev.mcagora.land.LandListener(this), this);
         taskProgress = new TaskProgressListener(this);
@@ -280,16 +295,12 @@ public final class McAgoraPlugin extends JavaPlugin {
 
         tasks = new ScheduledTasks(this);
         tasks.start();
-
-        getLogger().info("McAgora enabled on " + getServer().getVersion()
-                + " (db=" + config.dbFile().getFileName() + ")");
     }
 
     private void register(String name, Object executor) {
         var cmd = getCommand(name);
         if (cmd == null) {
-            getLogger().severe("plugin.yml 缺少命令: " + name);
-            return;
+            throw new IllegalStateException("plugin.yml 缺少命令: " + name);
         }
         if (executor instanceof org.bukkit.command.TabExecutor te) {
             cmd.setExecutor(te);
@@ -299,31 +310,38 @@ public final class McAgoraPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        if (tasks != null) tasks.stop();
-        if (webServer != null) {
-            webServer.stop();
-            webServer = null;
-        }
-        // 停服前把在线玩家 last_seen 落库（会长离线判定依据）
-        if (queue != null && db != null) {
-            long now = System.currentTimeMillis();
-            for (Player p : Bukkit.getOnlinePlayers()) {
-                try {
-                    queue.joinNow(conn -> {
-                        Ledger.touchAccount(conn, p.getUniqueId(), p.getName(), now);
-                        return Result.success(null);
-                    });
-                } catch (Exception e) {
-                    getLogger().warning("flush last_seen failed for " + p.getName() + ": " + e);
-                }
+        try {
+            if (preview != null) preview.close();
+            if (tasks != null) tasks.stop();
+            if (webServer != null) {
+                webServer.stop();
+                webServer = null;
             }
-            queue.close();
-        }
-        if (db != null) {
-            try {
-                db.close();
-            } catch (SQLException e) {
-                getLogger().warning("db close: " + e);
+            // 初始化失败不能再向未迁移的库写 last_seen。Bukkit 对象不跨线程。
+            if (running) {
+                long now = System.currentTimeMillis();
+                taskProgress.flush();
+                for (Player p : Bukkit.getOnlinePlayers()) {
+                    var id = p.getUniqueId();
+                    var name = p.getName();
+                    queue.submitTx(conn -> {
+                        Ledger.touchAccount(conn, id, name, now);
+                        return Result.success(null);
+                    }).thenAccept(r -> {
+                        if (!r.ok) getLogger().warning("[shutdown] 玩家最后在线时间写入失败");
+                    });
+                }
+                // 等前一批进度事务返回，再重试已确认回滚的增量。
+                Startup.require(queue.joinNow(conn -> Result.success(null)), "关闭队列同步");
+                taskProgress.flush();
+            }
+        } catch (Exception e) {
+            getLogger().severe("停服收尾异常：" + e);
+        } finally {
+            running = false;
+            if (queue != null) queue.close();
+            if (db != null) {
+                try { db.close(); } catch (SQLException e) { getLogger().warning("db close: " + e); }
             }
         }
         getLogger().info("McAgora disabled");
@@ -331,25 +349,40 @@ public final class McAgoraPlugin extends JavaPlugin {
 
     /** /gadmin reload：重读 config.yml、messages.yml、shop.yml、special-items.yml、item-names.yml（数据库内数据不变）。 */
     public void reloadAll() {
-        syncConfig("config.yml");
-        reloadConfig();
-        config = PluginConfig.load(this);
-        syncConfig("messages.yml");
-        messages.reload();
-        shopCatalog = loadShopCatalog();
-        specialCatalog = loadSpecialCatalog();
-        itemNames = loadItemNames();
+        try {
+            syncConfig("config.yml");
+            var updated = PluginConfig.load(this);
+            config.requireReloadable(updated);
+            syncConfig("messages.yml");
+            var texts = Messages.load(this);
+            var shopCatalog = loadShopCatalog();
+            var specialCatalog = loadSpecialCatalog();
+            var names = loadItemNames();
+            config = updated;
+            messages = texts;
+            this.shopCatalog = shopCatalog;
+            this.specialCatalog = specialCatalog;
+            itemNames = names;
+        } catch (RuntimeException e) {
+            getLogger().severe("[config] 重载失败，继续使用原运行配置：" + e);
+            throw new IllegalStateException("配置重载失败，详见服务器日志", e);
+        }
     }
 
     /**
      * 配置文件补写缺失键（D-037）：老版本用户的文件缺新键时，按 jar 内默认值补进文件，已有的键不动。
-     * 文件不存在时先整份生成。补写失败不影响运行（缺键仍用内置默认）。
+     * 文件不存在时先整份生成。解析或补写失败时中止本次启动/重载，避免意外选择其他数据库。
      */
     private void syncConfig(String fileName) {
-        File file = new File(getDataFolder(), fileName);
-        if (!file.exists()) saveResource(fileName, false);
+        File file = RuntimeFiles.child(runtimeFolder, fileName).toFile();
         try (var in = getResource(fileName)) {
-            if (in == null) return;
+            if (in == null) throw new IllegalStateException("缺少内置资源");
+            if (!file.exists()) {
+                Files.copy(in, file.toPath());
+                return;
+            }
+            RuntimeFiles.child(runtimeFolder, fileName + ".bak");
+            RuntimeFiles.child(runtimeFolder, fileName + ".tmp");
             List<String> added = dev.mcagora.config.ConfigSync.mergeMissing(file,
                     new String(in.readAllBytes(), StandardCharsets.UTF_8));
             if (!added.isEmpty()) {
@@ -357,8 +390,7 @@ public final class McAgoraPlugin extends JavaPlugin {
                         + " 个缺失配置项（已有配置未改动）");
             }
         } catch (Exception e) {
-            getLogger().warning("[config] " + fileName
-                    + " 缺失配置项补写失败（本次加载可能只使用 jar 内置默认值）: " + e);
+            throw new IllegalStateException("[config] " + fileName + " 无法读取或补齐，拒绝加载", e);
         }
     }
 
@@ -366,26 +398,20 @@ public final class McAgoraPlugin extends JavaPlugin {
     private dev.mcagora.market.ItemNames loadItemNames() {
         syncConfig("item-names.yml");
         dev.mcagora.market.ItemNames names =
-                dev.mcagora.market.ItemNames.load(new File(getDataFolder(), "item-names.yml"));
+                dev.mcagora.market.ItemNames.load(runtimeFolder.resolve("item-names.yml").toFile());
         getLogger().info("[web] 物品中文名对照表 " + names.size() + " 条");
         return names;
     }
 
     /** 商店目录加载：数据目录 shop.yml 优先，缺省从 jar 提取（§4.2）；缺失的新键先补写（D-037）。 */
     private ShopCatalog loadShopCatalog() {
-        File file = new File(getDataFolder(), "shop.yml");
-        if (!file.exists()) {
-            try {
-                saveResource("shop.yml", false);
-            } catch (IllegalArgumentException ignored) {
-                // 已存在时的竞态
-            }
-        }
+        File file = runtimeFolder.resolve("shop.yml").toFile();
         syncConfig("shop.yml");
         YamlConfiguration yaml;
         try {
             yaml = YamlConfiguration.loadConfiguration(file);
             if (yaml.getConfigurationSection("categories") == null) {
+                getLogger().warning("[shop] shop.yml categories 缺失，使用内置目录");
                 try (var in = getResource("shop.yml")) {
                     YamlConfiguration def = new YamlConfiguration();
                     def.loadFromString(new String(in.readAllBytes(), StandardCharsets.UTF_8));
@@ -409,16 +435,11 @@ public final class McAgoraPlugin extends JavaPlugin {
 
     /** 特殊物品目录加载：数据目录 special-items.yml 优先，缺省从 jar 提取（§6/§8.9）；缺失的新键先补写（D-037）。 */
     private SpecialCatalog loadSpecialCatalog() {
-        File file = new File(getDataFolder(), "special-items.yml");
-        if (!file.exists()) {
-            try {
-                saveResource("special-items.yml", false);
-            } catch (IllegalArgumentException ignored) {
-            }
-        }
+        File file = runtimeFolder.resolve("special-items.yml").toFile();
         syncConfig("special-items.yml");
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
         if (yaml.getConfigurationSection("items") == null) {
+            getLogger().warning("[special] special-items.yml items 缺失，使用内置目录");
             try (var in = getResource("special-items.yml")) {
                 YamlConfiguration def = new YamlConfiguration();
                 def.loadFromString(new String(in.readAllBytes(), StandardCharsets.UTF_8));
@@ -507,7 +528,6 @@ public final class McAgoraPlugin extends JavaPlugin {
     public TokenService webTokens() { return webTokens; }
     public WebSupport.SessionManager webSessions() { return webSessions; }
     public WebCommand webCommand() { return webCommand; }
-    public CoinItem coinItem() { return coinItem; }
     public Prompts prompts() { return prompts; }
     public GuildCommand guildCommand() { return guildCommand; }
     public LandCommand landCommand() { return landCommand; }

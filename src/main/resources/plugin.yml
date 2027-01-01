@@ -1,14 +1,18 @@
 name: McAgora
 main: dev.mcagora.McAgoraPlugin
-version: 0.6.1
+version: 0.7.0-SNAPSHOT
 api-version: '26.1'
 description: Guilds, economy, chunk-based land, market, tasks, special items, web console
 authors: [mcagora]
 
 commands:
+  m2menu:
+    description: 隔离服界面样板（非正式交易与认领）
+    usage: /m2menu
+    permission: mcagora.preview
   balance:
-    description: 查看余额，金币物品与余额互兑
-    usage: /balance [deposit [all|数量] | withdraw <数量>]
+    description: 查看本人钱包可用余额、冻结金额和最近收支
+    usage: /balance | /balance history | /balance receipt <钱包凭证号>
     aliases: [bal]
     permission: mcagora.balance
   guild:
@@ -22,7 +26,7 @@ commands:
     permission: mcagora.land
   shop:
     description: 系统商店：浏览购买、出售物品（60% 价差）
-    usage: /shop | /shop buy <物品> [数量] | /shop sell <物品|hand> [数量]
+    usage: /shop | /shop buy <物品> [数量] | /shop sell hand [数量] | /shop receipt <操作号>
     permission: mcagora.shop
   market:
     description: 玩家市场：浏览、上架、购买、取消挂单
@@ -30,7 +34,7 @@ commands:
     permission: mcagora.market
   mail:
     description: 离线邮箱：查看与领取物品
-    usage: /mail | /mail claim <编号> | /mail claim all
+    usage: /mail | /mail claim <编号> | /mail claim all | /mail receipt [凭证号]
     permission: mcagora.mail
   web:
     description: 网页控制台令牌：生成（明文只显示一次）与重置
@@ -50,8 +54,14 @@ commands:
     permission: guilds.admin
 
 permissions:
+  mcagora.preview:
+    description: 仅在 development 或 test 查看隔离样板
+    default: op
+  mcagora.preview.disabled:
+    description: 正式环境关闭样板入口
+    default: false
   mcagora.balance:
-    description: 使用余额与兑换命令
+    description: 查询本人钱包和最近收支
     default: true
   mcagora.guild:
     description: 使用公会玩法命令

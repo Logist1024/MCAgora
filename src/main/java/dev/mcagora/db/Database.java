@@ -30,14 +30,19 @@ public final class Database implements AutoCloseable {
             throw new SQLException("sqlite JDBC driver not found", e);
         }
         String url = "jdbc:sqlite:" + dbFile.toAbsolutePath();
-        Connection write = DriverManager.getConnection(url);
-        applyPragmas(write, false);
         Connection[] reads = new Connection[Math.max(1, readConnections)];
-        for (int i = 0; i < reads.length; i++) {
-            reads[i] = DriverManager.getConnection(url);
-            applyPragmas(reads[i], true);
+        Database db = new Database(DriverManager.getConnection(url), reads);
+        try {
+            applyPragmas(db.writeConn, false);
+            for (int i = 0; i < reads.length; i++) {
+                reads[i] = DriverManager.getConnection(url);
+                applyPragmas(reads[i], true);
+            }
+            return db;
+        } catch (SQLException | RuntimeException | LinkageError e) {
+            try { db.close(); } catch (SQLException close) { e.addSuppressed(close); }
+            throw e;
         }
-        return new Database(write, reads);
     }
 
     private static void applyPragmas(Connection c, boolean readOnly) throws SQLException {
@@ -48,8 +53,9 @@ public final class Database implements AutoCloseable {
             } else {
                 // journal_mode 返回当前模式字符串；期望 wal
                 try (var rs = st.executeQuery("PRAGMA journal_mode=WAL")) {
-                    //noinspection unused
-                    boolean ignored = rs.next();
+                    if (!rs.next() || !"wal".equalsIgnoreCase(rs.getString(1))) {
+                        throw new SQLException("无法启用 SQLite WAL 模式");
+                    }
                 }
                 st.execute("PRAGMA synchronous=NORMAL");
                 st.execute("PRAGMA foreign_keys=ON");
@@ -74,8 +80,11 @@ public final class Database implements AutoCloseable {
 
     /** WAL checkpoint（备份前调用，§11.8）。须在写队列线程执行。 */
     public void checkpointTruncate() throws SQLException {
-        try (var st = writeConnection().createStatement()) {
-            st.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+        try (var st = writeConnection().createStatement();
+             var rs = st.executeQuery("PRAGMA wal_checkpoint(TRUNCATE)")) {
+            if (!rs.next() || rs.getInt(1) != 0 || rs.getInt(2) != 0) {
+                throw new SQLException("WAL 尚未完成合并，拒绝复制不完整的主库");
+            }
         }
     }
 
@@ -88,6 +97,7 @@ public final class Database implements AutoCloseable {
             try { w.close(); } catch (SQLException e) { first = e; }
         }
         for (Connection c : readConns) {
+            if (c == null) continue;
             try { c.close(); } catch (SQLException e) { if (first == null) first = e; }
         }
         if (first != null) throw first;

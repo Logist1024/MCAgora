@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>McAgora · 六类样板</title>
+<style>
+:root{background:#101820;color:#f1e8d5;color-scheme:dark;font:16px/1.55 system-ui,sans-serif;--gold:#e9b85f;--jade:#53c9aa;--muted:#aabac4}
+*{box-sizing:border-box}body,h1,h2,p{margin:0}body{background:radial-gradient(ellipse at top,#233746,transparent 70%);min-height:100vh}
+button{font:inherit;color:inherit;cursor:pointer;border:1px solid #405465;background:#1b2832;min-height:44px;padding:8px 14px}
+button:hover,button:focus-visible{border-color:var(--gold);outline:1px solid var(--gold);z-index:1}
+button[aria-pressed=true]{border-color:var(--jade);box-shadow:inset 0 -3px var(--jade);background:#203c3d}
+header,main{max-width:1160px;margin:auto;padding:0 20px}header{padding-top:24px}
+h1{font-size:24px;display:flex;gap:12px;align-items:center}h1 span{font:bold 28px Georgia,serif;color:var(--gold)}
+img{image-rendering:pixelated;width:42px}nav{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:18px 0}nav b{font:14px monospace;color:var(--gold);margin-right:8px}
+#tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:22px 0 14px}#tools button{font-size:14px}#tools small{margin-left:auto}
+.box{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(270px,1fr);gap:22px}section,aside{background:#1b2832;padding:18px;border:1px solid #455862;box-shadow:0 4px #0a1016}
+#slots{display:grid;grid-template-columns:repeat(9,1fr);margin-top:14px;background:#0c131a;gap:3px;padding:3px}
+#slots>*{min-width:0;aspect-ratio:1;background:#253643;border:1px solid #344955;box-shadow:inset 2px 2px #182731;display:grid;place-items:center;padding:0;min-height:0;position:relative}
+#slots img{max-width:76%;width:48px}#slots button:hover,#slots button:focus-visible{background:#405561}#slots .selected{border:2px solid var(--jade);background:#214141}
+#slots .selected:after{content:'选';position:absolute;top:0;right:0;background:var(--jade);color:#101820;font-size:11px}#slots .blocked{background:#382f35}
+#slots button[aria-disabled=true]{cursor:help}#slots .tile{font-size:clamp(11px,1.5vw,15px);font-weight:bold;line-height:1.08}
+@media(max-width:480px){#slots .tile.selected:after{content:'';top:auto;bottom:0;left:25%;width:50%;height:2px}#slots .tile.selected{border-style:double;border-width:3px}}
+h2{font-size:19px}aside h2{color:var(--gold)}#details{min-height:122px;margin:10px 0 16px;padding-bottom:14px;border-bottom:1px solid #405465;white-space:pre-line}
+#info{white-space:pre-line;color:var(--jade);font-size:15px}small,footer{font-size:14px;color:var(--muted)}footer{padding:18px 0}
+#stage{overflow:auto;text-align:center}iframe{display:block;border:0;margin:0 auto;width:100%;height:max(640px,calc(100dvh - 180px));background:#101820}
+iframe.phone{width:min(390px,100%);height:min(844px,80dvh);box-shadow:0 0 0 1px #405465}iframe.wide{min-width:960px}
+@media(max-width:850px){nav{grid-template-columns:repeat(3,1fr)}.box{grid-template-columns:1fr;gap:10px}header,main{padding-inline:10px}header{padding-top:12px}h1{font-size:18px}h1 span{font-size:21px}section,aside{padding:10px}#tools small{margin-left:0}#details{min-height:0}nav button,#tools button{font-size:13px;padding:6px}#slots{gap:1px}nav b{margin-right:3px}}
+</style>
+</head>
+<body>
+<header><h1><img id="badge" alt=""><span>McAgora</span> M2 · 六类样板</h1><nav aria-label="选择样板"></nav></header>
+<main>
+  <div id="game">
+    <div id="tools">
+      <button id="pack">有包图标</button><button id="role">新人 · 未入会</button><button id="funds">余额充足</button><button id="reset">重置</button>
+      <small>隔离演示 · 9 × 6 容器渲染稿，非实机</small>
+    </div>
+    <div class="box"><section><h2 id="title"></h2><div id="slots"></div></section>
+      <aside><h2 id="hover"></h2><p id="details"></p><p id="info" aria-live="polite"></p></aside>
+    </div>
+    <footer>悬停或聚焦查看说明，点击格位操作。无包用原版材质中文名示意；声音和快捷键仅显示开关状态。页面不连接游戏、不发货、不改地。</footer>
+  </div>
+  <div id="stage" hidden><iframe title="样板预览"></iframe></div>
+</main>
+<script>
+/*DATA*/
+/*GAME*/
+</script>
+</body>
+</html>

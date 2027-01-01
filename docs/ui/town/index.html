@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阿戈拉镇 · 星针广场 | McAgora</title>
+<style>
+:root { color-scheme: dark; background: #101820; color: #f1e8d5; font: 16px/1.6 system-ui, sans-serif; --line: #354753; --jade: #53c9aa; --gold: #e9b85f; --muted: #aabac4 }
+* { box-sizing: border-box }
+body { max-width: 1250px; margin: auto; padding: 3vw 3vw 4rem }
+header, nav, footer, .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem }
+small, .coord { color: var(--muted); font-size: .9rem }
+small b { color: var(--gold); margin-right: .7rem; letter-spacing: .1em }
+h1, p, h2 { margin: 0 }
+h1 { margin: .3rem 0; letter-spacing: .06em; font-size: clamp(1.65rem,4vw,2.3rem) }
+h1 span { color: var(--gold); font-size: .75em; vertical-align: .08em }
+nav { gap: 0; background: #1b2832; border: 1px solid var(--line); padding: 4px }
+button { cursor: pointer; color: inherit; background: transparent; border: 1px solid transparent; padding: .65rem 1rem; min-height: 44px; font: inherit }
+button:hover { border-color: var(--gold) }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px }
+nav button[aria-pressed=true] { background: var(--jade); color: #101820; font-weight: 700; box-shadow: inset 0 -3px #237c67 }
+figure { margin: 1.2rem 0; background: #1b2832; border: 1px solid var(--line) }
+.view { position: relative }
+img { display: block; width: 100%; aspect-ratio: 16 / 9 }
+.view b { position: absolute; background: #101820; color: var(--gold); font: 700 16px/32px monospace; border: 2px solid var(--gold); box-shadow: 0 3px 10px #0008; text-align: center; width: 36px; transform: translate(-50%, -50%); pointer-events: none }
+.view b::after { content: ''; position: absolute; left: 10px; bottom: -8px; border: 6px solid transparent; border-top-color: var(--gold); border-bottom: 0 }
+.bar { border-top: 1px solid var(--line); padding: .7rem 1rem }
+a { color: var(--jade); text-underline-offset: .3em }
+#spots { display: grid; grid-template-columns: repeat(5,1fr); gap: .6rem }
+#spots button { background: #1b2832; text-align: left; padding: .7rem }
+#spots button[aria-pressed=true] { border-color: var(--gold); box-shadow: inset 0 -3px var(--gold) }
+#spots b { margin-right: .5rem; color: var(--gold); font-family: monospace }
+article { padding: 1.4rem 0; display: grid; gap: .4rem }
+h2 { font-size: 1.2rem }
+.coord { font-variant-numeric: tabular-nums }
+footer { padding-top: 1.2rem; border-top: 1px solid var(--line) }
+@media (max-width:760px) { body { padding: 1rem } #spots { grid-template-columns: repeat(2,1fr) } .bar { gap: .5rem } .view b { width: 26px; line-height: 22px; font-size: 13px } .view b::after { left: 5px } }
+</style>
+</head>
+<body>
+<header>
+  <div><small><b>MCAGORA / 06</b> 方块结构渲染稿 · 非实机截图</small>
+  <h1>阿戈拉镇 <span>/</span> 星针广场</h1></div>
+  <nav aria-label="预览视角">
+    <button aria-pressed="true" data-view="plaza">鸟瞰全景</button>
+    <button aria-pressed="false" data-view="spawn">出生视角</button>
+  </nav>
+</header>
+<main>
+  <figure>
+    <div class="view">
+      <img id="scene" src="plaza.png" alt="南偏东鸟瞰：广场中央是喷泉，北侧是翡翠铜屋顶的木梁大厅与钟楼">
+      <b id="pin" hidden aria-hidden="true"></b>
+    </div>
+    <figcaption class="bar"><small id="caption">从东南看向西北 · 43 × 43 格 · 1 格 = 1 方块</small><a id="full" href="plaza.png">查看无标记原图</a></figcaption>
+  </figure>
+  <section id="spots" aria-label="标记地标"></section>
+  <article aria-live="polite"><h2 id="title">从南路出发，面朝北</h2>
+    <p id="hint">切换到出生视角，点选地标核对方位。穿过公告栏和方向牌之间的路，绕喷泉西侧，到星针徽记下方进入大厅。</p>
+    <p class="coord" id="position">出生点 (−0.5, 1, 18.5) · 眼高 1.62 格 · 向北仰视 9°</p>
+  </article>
+</main>
+<footer><small>蓝图 01 · 8,988 个方块 · 29 种材料 · 静态样板，不连接游戏世界</small><a href="README.md">蓝图约定与复现步骤</a></footer>
+<script>
+const landmarks = [
+  ['公告栏', [36,59], [19,51], '面向北时在左前方。查看木牌的站位在公告栏南面，靠近后无需跨过喷泉。', '木牌 (−7, 3, 10) · 站位 (−7, 1, 12)'],
+  ['方向牌', [52,65], [81,39], '右边的三块箭头牌从左到右指向西街、大厅和东街。横街在喷泉两侧延伸。', '木牌 (5, 4, 11) · 站位 (5, 1, 13)'],
+  ['喷泉', [48,57], [52,54], '正前方的低池是集合点。水面上方用浅蓝玻璃表现水柱，石质围沿不能作为直通大厅的路。', '南沿 (0, 1, 7) · 站位 (0, 1, 8)'],
+  ['冒险大厅', [46,37], [43,34], '金色星针和翡翠中心标记入口。由喷泉左侧绕行，进入三格宽门洞，正对木质咨询台。', '门洞 (−5, 1, −7) · 咨询台前 (−5, 1, −13)'],
+  ['钟楼', [65,33], [62,31], '大厅右侧的钟楼与青旗是远处的识别标志。钟面是静态镶嵌，不显示游戏时间，也不设交互。', '钟面中心 (7, 12, −8) · 塔顶标高 25'],
+];
+const $ = id => document.getElementById(id);
+let view = 'plaza', selected = -1;
+function update() {
+  const first = view === 'spawn';
+  for (const button of document.querySelectorAll('nav button')) button.setAttribute('aria-pressed', button.dataset.view === view);
+  $('scene').src = $('full').href = view + '.png';
+  $('scene').alt = first ? '从出生点向北看，公告栏在左，路牌在右，喷泉居中，远处是星针徽记和钟面' : '从东南鸟瞰星针广场和大厅';
+  $('caption').textContent = first ? '向北 · 水平视场 102° · 牌面字形为示意' : '从东南看向西北 · 43 × 43 格 · 1 格 = 1 方块';
+  if (selected < 0) return;
+  Array.from($('spots').children).forEach((button, index) => button.setAttribute('aria-pressed', index === selected));
+  const row = landmarks[selected], [x, y] = row[first ? 2 : 1];
+  $('pin').hidden = false;
+  $('pin').style.left = x + '%';
+  $('pin').style.top = y + '%';
+  $('pin').textContent = '0' + (selected + 1);
+  $('title').textContent = row[0];
+  $('hint').textContent = row[3];
+  $('position').textContent = row[4];
+}
+for (const button of document.querySelectorAll('nav button')) button.onclick = () => { view = button.dataset.view; update(); };
+landmarks.forEach(([label], index) => {
+  const button = document.createElement('button');
+  button.setAttribute('aria-pressed', 'false');
+  const badge = document.createElement('b');
+  badge.textContent = '0' + (index + 1);
+  button.append(badge, label);
+  button.onclick = () => { selected = index; update(); };
+  $('spots').append(button);
+});
+</script>
+</body>
+</html>

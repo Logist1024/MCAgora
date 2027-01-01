@@ -2,21 +2,35 @@
 prefix: "&8[&6McAgora&8] &r"
 
 balance:
-  show: "&7余额：&e%balance% 金币"
   no-player: "&c仅玩家可使用该命令。"
-  deposit-usage: "&c用法：/balance deposit [all|数量]"
-  withdraw-usage: "&c用法：/balance withdraw <数量>（正整数枚）"
-  deposit-no-coins: "&c背包中没有金币物品。"
-  deposit-not-enough: "&c背包金币不足（当前 %count% 枚）。"
-  deposit-success: "&a已存入 %coins% 枚金币（+%amount% 余额），当前余额 &e%balance%"
-  withdraw-invalid: "&c数量须为正整数。"
-  withdraw-no-space: "&c背包空间不足，需要 %slots% 个空位（或先清空部分背包）。"
-  withdraw-insufficient: "&c余额不足（当前 %balance%，需 %amount%）。"
-  withdraw-success: "&a已提取 %coins% 枚金币（-%amount% 余额），当前余额 &e%balance%"
-  withdraw-partial: "&e背包空间变化，%coins% 枚金币中 %leftover% 枚无法放入，已退回余额。"
-  busy: "&c你有一笔资金操作正在处理，请稍候。"
-  failed: "&c操作失败：%reason%（资金未变动，物品已退回）"
-  refund-back: "&a已将 %coins% 枚金币退回背包。"
+
+wallet:
+  show: "&7钱包：可用 &e%available% &7金币，冻结 &e%frozen% &7金币。最近收支：/balance history"
+  usage: "&7金币直接入账。用 /balance 查钱包，/balance history 查最近十笔收支，/balance receipt <钱包凭证号> 查明细。"
+  empty: "&7暂无钱包变动。"
+  entry: "&7%time% %source% · 可用变动 &e%delta% &7金币（费用 %fee%）· 凭证 %id%"
+  audit-entry: "&7%time% %source% · 可用变动 &e%delta% &7金币 · 审计编号 %id%"
+  receipt: "&7凭证 %id% · %time% %source% · 金额 %amount%（费用 %fee%）· 当时可用 %available%，冻结 %frozen% 金币。"
+  no-account: "&c尚未建立钱包，请先在游戏内登录。"
+  invalid: "&c钱包操作编号或金额无效。"
+  conflict: "&c操作编号已用于其他钱包操作，请核对原凭证。"
+  insufficient: "&c可用余额或冻结金额不足，请用 /balance 核对。"
+  overflow: "&c钱包总额将超出上限，操作未执行。"
+  not-found: "&c找不到匹配的钱包凭证。"
+  excess: "&c金额超过可退或可解冻的剩余额度。"
+  combat: "&a击杀奖励：%amount% 金币已入账。"
+  combat-failed: "&c击杀奖励待核对，请联系管理员并提供编号 %id%。"
+
+asset:
+  changed: "&c物品、数量或所选槽位已变化，请刷新后重试。"
+  protected: "&c带有附加属性的物品不可卖给商店。"
+  conflict: "&c操作编号已使用，请核对原凭证。"
+  processing: "&e操作处理中，凭证：%id%。"
+  review: "&e结果待核对，请勿重试。凭证：%id%。"
+  receipt: "&7操作凭证：%id%。"
+  offline: "&c请先在游戏中上线。"
+  returned: "&e操作未完成，原物已退至邮箱或托管。凭证：%id%。"
+  invalid: "&c请求无效，请刷新后重试。"
 
 guild:
   not-in: "&7你还没有公会。"
@@ -102,6 +116,7 @@ gadmin:
   transfer-success: "&a已将会长 &e%guild% &a强制转让给 &e%player%"
   dissolve-success: "&c已强制解散公会 &e%guild%&c，资金池 &e%fund% &c退还给会长 &e%leader%"
   reload-done: "&a配置与文案已重载（数值类配置即时生效；已写入数据库的公会抽成不变）。"
+  reload-failed: "&c配置重载失败，请检查日志中的配置字段，必要时重启。"
 
 fund:
   warn-announce: "&c⚠ 公会资金池余额不足（&e%fund%&c < 预警线 &e%threshold%&c），请成员积极捐献，确保领地租金不断供！"
@@ -117,6 +132,7 @@ backup:
 
 error:
   internal: "&c内部错误，请稍后再试（已记录）。"
+  uncertain: "&e交易结果未确认，请停止操作并联系管理员核对，勿重复提交。"
   no-permission: "&c你没有权限执行该命令。"
 
 land:
@@ -140,6 +156,7 @@ land:
   auto-on: "&a区块 (%cx%, %cz%) 已开启自动续费。"
   auto-off: "&e区块 (%cx%, %cz%) 已改为手动续费。"
   unrent-ok: "&a已退租区块 (%cx%, %cz%)，剩余 %days% 天，退款 &e%refund%&a 已退回公会资金池。"
+  refund-review: "&e此租约缺少完整实付记录，已保留租约，退租前请联系管理员核对。"
   unrent-broadcast: "&e%player% &7退租区块 &6(%cx%, %cz%)&7，退款 &e%refund%&7 已入公会资金池。"
   usage: "&e/land &7- 我的领地  &e/land map [cx cz] &7- 区块地图  &e/land rent [天数] [premium] &7- 租当前区块  &e/land info [cx cz] &7- 区块详情  &e/land renew [天数] &7- 续租  &e/land auto <on|off> &7- 自动续费  &e/land unrent [cx cz] &7- 退租  &e/land tp [cx cz] &7- 传送"
   header: "&8===== &6我的领地 &8====="
@@ -181,18 +198,22 @@ land:
   enter-premium: "&5高级领地 (%cx%, %cz%) · %tag%：仅会长/干部可进入"
 
 shop:
-  usage: "&c用法：/shop（商店）| /shop buy <物品> [数量] | /shop sell <物品|hand> [数量]"
+  receipt: "&7交易 %id%：数量 %qty%，金额 %amount% 金币，%reference%。"
+  usage: "&c用法：/shop | /shop buy <物品> [数量] | /shop sell hand [数量]（默认主手一件）| /shop receipt <操作号>"
   unknown-item: "&c商店不认识该物品：%item%"
   insufficient: "&c余额不足（需 %amount%，当前 %balance%）。"
   invalid-qty: "&c数量无效。"
   not-sellable: "&c%item% 不可出售给商店。"
   none-to-sell: "&c背包里没有可出售的 %item%（带系统标识的物品不可卖）。"
   hand-empty: "&c手上没有物品。"
-  buy-ok: "&a已购买 %qty% × %item%，支付 &e%amount%&a，物品已放入背包（满则进邮箱）。"
+  buy-ok: "&a已购买 %qty% × %item%，支付 &e%amount%&a，已提交投递。"
   sell-ok: "&a已出售 %qty% × %item%，收入 &e%amount%&a，余额 &e%balance%"
-  sell-hint: "&e出售给商店：&f/shop sell hand &7（卖出手上那种物品的全部）&e｜&f/shop sell <物品> [数量]"
+  sell-hint: "&e出售给商店：&f/shop sell hand [数量] &7默认只售主手一件，可指定数量，不跨槽。"
 
 market:
+  invalid-input: "&c物品、数量或金额无效。"
+  receipt-missing: "&c未找到本人的交易凭证。"
+  operation-conflict: "&c操作编号已用于另一笔交易，请重新确认。"
   usage: "&c用法：/market（浏览）| /market sell <单价> [数量=整组]（手持上架）| /market buy <编号> | /market cancel <编号> | /market mine"
   invalid-qty: "&c数量无效（正整数）。"
   hand-empty: "&c手上没有物品（上架需手持物品）。"
@@ -207,12 +228,16 @@ market:
   no-account: "&c账户不存在。"
   insufficient: "&c余额不足（需 %amount%）。"
   not-owner: "&c这不是你的挂单。"
-  buy-ok: "&a已从 &e%seller% &a购得商品，支付 &e%paid%&a，物品已放入背包（满则进邮箱）。"
+  buy-ok: "&a已从 &e%seller% &a购得商品，支付 &e%paid%&a，已提交投递。"
   sold-notify: "&a你的挂单已售出，实得 &e%net% &a（税后，已入余额）。"
   cancel-ok: "&7挂单已取消，物品将按统一投递退回（在线优先进背包，否则进邮箱/托管）。"
 
 mail:
-  usage: "&c用法：/mail（邮箱）| /mail claim <编号> | /mail claim all"
+  usage: "&c用法：/mail（邮箱）| /mail claim <编号> | /mail claim all | /mail receipt [凭证号]"
+  review: "&e投递结果待核对，请勿重复领取。凭证：%id%"
+  processing: "&e正在处理，凭证：%id%"
+  receipt: "&7凭证 %id%：已发 %given%，余 %remaining%，%state%"
+  conflict: "&c操作编号已用于其他申请，请刷新后重试。"
   not-found: "&c该邮件不存在或已领取。"
   empty: "&7邮箱是空的。"
   join-notice: "&e你有 &6%count% &e件邮箱物品待领取：/mail"
@@ -233,7 +258,7 @@ tasks:
 special:
   unknown-item: "&c没有这件特殊物品：%item%"
   sold-out: "&c%item% 已售罄（全服限量）。"
-  buy-ok: "&a已购得 %item% ×%qty%，支付 &e%amount%&a，物品已放入背包（满则进邮箱）。"
+  buy-ok: "&a已购得 %item% ×%qty%，支付 &e%amount%&a，已提交投递。"
   cooldown: "&c该物品冷却中，还需 &e%cooldown% &c秒。"
   use-tp: "&a已传送回出生点。"
   use-buff: "&a已获得 %effect% &e%duration% 分钟&a。"

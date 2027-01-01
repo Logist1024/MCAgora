@@ -96,13 +96,14 @@ public final class PlayerListener implements Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     public void onChat(AsyncPlayerChatEvent e) {
         Player p = e.getPlayer();
-        if (plugin.prompts().peek(p.getUniqueId()) == null) return;
+        var prompt = plugin.prompts().take(p.getUniqueId(), System.currentTimeMillis());
+        if (prompt == null) return;
         e.setCancelled(true);
         String message = e.getMessage();
         plugin.scheduler().sync(() -> {
-            var prompt = plugin.prompts().take(p.getUniqueId(), System.currentTimeMillis());
-            if (prompt == null || !p.isOnline()) return;
+            if (!p.isOnline()) return;
             String trimmed = message.trim();
+            if (trimmed.equals("取消")) return;
             switch (prompt.type()) {
                 case INVITE -> plugin.guildCommand().doInvite(p, trimmed);
                 case DEPOSIT -> plugin.guildCommand().doDeposit(p, trimmed);
@@ -114,7 +115,8 @@ public final class PlayerListener implements Listener {
                     }
                     plugin.guildCommand().doFee(p, parts[0], parts[1]);
                 }
-                case MARKET_LIST -> plugin.marketCommand().doListHand(p, trimmed, 0);
+                case MARKET_LIST -> plugin.marketCommand().doListHand(p, trimmed,
+                        p.getInventory().getItemInMainHand().getAmount(), prompt.itemVersion());
             }
         });
     }

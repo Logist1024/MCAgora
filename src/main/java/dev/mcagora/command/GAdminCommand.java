@@ -210,10 +210,16 @@ public final class GAdminCommand implements TabExecutor {
     }
 
     private void reload(CommandSender sender) {
-        plugin.reloadAll();
+        try {
+            plugin.reloadAll();
+        } catch (IllegalStateException ex) {
+            plugin.messages().send(sender, "gadmin.reload-failed");
+            return;
+        }
+        String admin = actor(sender);
         long now = System.currentTimeMillis();
         plugin.queue().submitTx(conn -> {
-            AuditLog.write(conn, now, actor(sender), AuditLog.GADMIN_RELOAD, null, null, null);
+            AuditLog.write(conn, now, admin, AuditLog.GADMIN_RELOAD, null, null, null);
             return dev.mcagora.util.Result.success(null);
         });
         plugin.messages().send(sender, "gadmin.reload-done");
@@ -325,7 +331,8 @@ public final class GAdminCommand implements TabExecutor {
         int qty = 1;
         if (args.length >= 4) {
             try {
-                qty = Math.max(1, Integer.parseInt(args[3]));
+                qty = Integer.parseInt(args[3]);
+                if (qty < 1 || qty > 512 || args.length > 4) throw new NumberFormatException();
             } catch (NumberFormatException e) {
                 plugin.messages().send(sender, "special.give-usage");
                 return;

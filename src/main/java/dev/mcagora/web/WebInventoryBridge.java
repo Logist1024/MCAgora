@@ -25,7 +25,7 @@ public final class WebInventoryBridge {
 
     /** 主背包物品行（slot 为主存储槽位 0..35；不含护甲/副手，与 /shop sell 口径一致）。 */
     public record SlotView(int slot, String material, String name, int amount,
-                           boolean hasPdc, boolean sellable, long sellUnit) {}
+                           boolean hasPdc, boolean sellable, long sellUnit, String version) {}
 
     /** 主背包快照。 */
     public List<SlotView> snapshot(Player player) {
@@ -38,10 +38,13 @@ public final class WebInventoryBridge {
             Material mat = item.getType();
             ShopCatalog.Entry entry = plugin.shopCatalog().entry(mat);
             boolean hasPdc = ShopSellOps.hasMcAgoraPdc(item);
-            boolean sellable = entry != null && entry.sellable() && !hasPdc;
+            boolean sellable = entry != null && entry.sellable() && !item.hasItemMeta();
             long sellUnit = sellable ? entry.sellCents(rate) : 0L;
-            out.add(new SlotView(i, mat.name(), plugin.itemNames().of(mat), item.getAmount(),
-                    hasPdc, sellable, sellUnit));
+            var selected = ShopSellOps.snapshot(plugin, i, item);
+            if (selected == null) continue;
+            String name = item.hasItemMeta() ? plugin.itemNames().ofStored(selected.name()) : plugin.itemNames().of(mat);
+            out.add(new SlotView(i, mat.name(), name, item.getAmount(),
+                    hasPdc, sellable, sellUnit, ShopSellOps.version(selected)));
         }
         return out;
     }

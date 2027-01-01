@@ -1,7 +1,6 @@
 package dev.mcagora;
 
 import dev.mcagora.support.JavaSource;
-import dev.mcagora.support.MessageTemplates;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -14,7 +13,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -23,8 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *    中文客户端也显示英文。约束：发往聊天的文案实参、GUI 按钮的显示名都不得引用英文名来源
  *    （ItemCodec.friendly / ItemCodec.nameOf / 落库的 item_name）——原版物品不写显示名，
  *    聊天提示用 ItemCodec.ItemName 交给客户端本地化。
- * 2）商店"出售物品？"按钮点击只关界面、不给任何提示（D-030）。约束：该分支必须发送
- *    shop.sell-hint，且该文案存在、无占位符。
+ * 2）商店出售不能只关界面（D-030）。M1 直接显示主手一件报价，复核选择后才执行。
  */
 class PlayerFacingTextScanTest {
 
@@ -95,15 +92,14 @@ class PlayerFacingTextScanTest {
     }
 
     @Test
-    void shopSellHintButtonTellsHowToSell() throws IOException {
+    void shopSellButtonOffersOneItemAndRechecksSelection() throws IOException {
         String src = Files.readString(MAIN.resolve("dev/mcagora/gui/ShopGui.java"));
-        int at = src.indexOf("case \"sellhint\"");
-        assertTrue(at >= 0, "扫描器自检失败：ShopGui 应有 sellhint 分支");
-        String branch = src.substring(at, src.indexOf("default", at));
-        assertTrue(branch.contains("\"shop.sell-hint\""),
-                "商店\"出售物品？\"按钮只关界面不给提示（应发送 shop.sell-hint）：" + branch.trim());
-        assertEquals(0, MessageTemplates.placeholders("shop.sell-hint"),
-                "shop.sell-hint 文案应存在且无占位符");
+        assertTrue(src.contains("出售主手 1 件") && src.contains("Money.format(unit)"));
+        int at = src.indexOf("a.startsWith(\"sell:\")");
+        assertTrue(at >= 0);
+        String branch = src.substring(at);
+        assertTrue(branch.contains("ShopSellOps.version(selected)") && branch.contains("\"asset.changed\""));
+        assertTrue(branch.contains("doSell(player, \"hand\", 1)"));
     }
 
     private static List<Path> javaSources() throws IOException {

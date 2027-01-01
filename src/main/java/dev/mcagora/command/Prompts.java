@@ -12,7 +12,11 @@ public final class Prompts {
 
     public enum Type { INVITE, DEPOSIT, FEE, MARKET_LIST }
 
-    public record Prompt(Type type, int guildId, String feeTarget, long expiresAtMillis) {}
+    public record Prompt(Type type, int guildId, String feeTarget, long expiresAtMillis, String itemVersion) {
+        public Prompt(Type type, int guildId, String feeTarget, long expiresAtMillis) {
+            this(type, guildId, feeTarget, expiresAtMillis, null);
+        }
+    }
 
     private final Map<UUID, Prompt> active = new ConcurrentHashMap<>();
 
