@@ -1,7 +1,8 @@
 package dev.mcagora.command;
 
 import dev.mcagora.McAgoraPlugin;
-import dev.mcagora.economy.CoinMath;
+import dev.mcagora.application.PlayerHub;
+import dev.mcagora.economy.Wallet;
 import dev.mcagora.util.Money;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -10,25 +11,12 @@ import org.bukkit.entity.Player;
 
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * /balance [deposit [all|数量] | withdraw <数量>]（§4.4，1:1 可配置）。
- *
- * 主线程边界（防刷钱）：
- * - deposit：主线程先移除背包金币 → 队列事务加余额+审计；失败回主线程原额退还（宁丢勿刷）。
- * - withdraw：主线程预检背包空间 → 队列事务先扣余额+审计 → 回主线程发放；发放不完整则补偿退回差额。
- * - 每玩家同一时刻仅允许一笔在途资金操作（busy 集合），杜绝重复提交。
- */
+/** 只查询自己的钱包；不再发放或回收实体货币。 */
 public final class BalanceCommand implements TabExecutor {
-
     private final McAgoraPlugin plugin;
-    private final Set<UUID> busy = ConcurrentHashMap.newKeySet();
 
-    public BalanceCommand(McAgoraPlugin plugin) {
-        this.plugin = plugin;
-    }
+    public BalanceCommand(McAgoraPlugin plugin) { this.plugin = plugin; }
 
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
@@ -36,167 +24,74 @@ public final class BalanceCommand implements TabExecutor {
             plugin.messages().send(sender, "balance.no-player");
             return true;
         }
-        String sub = args.length == 0 ? "" : args[0].toLowerCase();
-        switch (sub) {
-            case "deposit" -> handleDeposit(player, args.length >= 2 ? args[1] : "all");
-            case "withdraw" -> {
-                if (args.length < 2) {
-                    plugin.messages().send(player, "balance.withdraw-usage");
-                } else {
-                    handleWithdraw(player, args[1]);
+        var owner = player.getUniqueId();
+        var hub = plugin.playerHub();
+        var wallet = plugin.ledger().wallet();
+        if (args.length == 0) {
+            hub.summary(owner, owner, true, Set.of(PlayerHub.Action.WALLET)).thenAccept(r -> plugin.scheduler().run(player, () -> {
+                if (!player.isOnline()) return;
+                if (!r.ok) plugin.messages().sendFail(player, r);
+                else plugin.messages().send(player, "wallet.show", Money.format(r.value.availableCents()),
+                        Money.format(r.value.frozenCents()));
+            }));
+        } else if (args.length == 1 && args[0].equalsIgnoreCase("history")) {
+            wallet.history(owner, 10).thenAccept(r -> plugin.scheduler().run(player, () -> {
+                if (!player.isOnline()) return;
+                if (!r.ok) plugin.messages().sendFail(player, r);
+                else if (r.value.isEmpty()) plugin.messages().send(player, "wallet.empty");
+                else {
+                    for (Wallet.Entry e : r.value) {
+                        if (e.opId().startsWith("audit:")) {
+                            plugin.messages().send(player, "wallet.audit-entry", hub.formatTime(e.time()),
+                                    labelFor(e.source()), Money.format(e.deltaCents()), e.opId());
+                        } else {
+                            plugin.messages().send(player, "wallet.entry", hub.formatTime(e.time()),
+                                    labelFor(e.source()), Money.format(e.deltaCents()), Money.format(e.feeCents()), e.opId());
+                        }
+                    }
                 }
-            }
-            case "" -> showBalance(player);
-            default -> {
-                plugin.messages().send(player, "balance.deposit-usage");
-                plugin.messages().send(player, "balance.withdraw-usage");
-            }
+            }));
+        } else if (args.length == 2 && args[0].equalsIgnoreCase("receipt")) {
+            wallet.receipt(owner, args[1]).thenAccept(r -> plugin.scheduler().run(player, () -> {
+                if (!player.isOnline()) return;
+                if (!r.ok) {
+                    plugin.messages().sendFail(player, r);
+                    return;
+                }
+                Wallet.Receipt entry = r.value;
+                plugin.messages().send(player, "wallet.receipt", entry.opId(), hub.formatTime(entry.createdAt()),
+                        labelFor(entry.kind() == Wallet.Kind.FREEZE ? "FREEZE" : entry.source()),
+                        Money.format(entry.amountCents()), Money.format(entry.feeCents()),
+                        Money.format(entry.after().availableCents()), Money.format(entry.after().frozenCents()));
+            }));
+        } else {
+            plugin.messages().send(player, "wallet.usage");
         }
         return true;
     }
 
-    private void showBalance(Player player) {
-        var acc = plugin.cache().account(player.getUniqueId());
-        long balance = acc == null ? 0L : acc.balanceCents();
-        plugin.messages().send(player, "balance.show", Money.format(balance));
-    }
-
-    private void handleDeposit(Player player, String amountArg) {
-        UUID uuid = player.getUniqueId();
-        if (!busy.add(uuid)) {
-            plugin.messages().send(player, "balance.busy");
-            return;
-        }
-        int available = plugin.coinItem().countCoins(player.getInventory());
-        if (available <= 0) {
-            busy.remove(uuid);
-            plugin.messages().send(player, "balance.deposit-no-coins");
-            return;
-        }
-        int coins;
-        if (amountArg.equalsIgnoreCase("all")) {
-            coins = available;
-        } else {
-            try {
-                int parsed = Integer.parseInt(amountArg);
-                if (parsed <= 0) throw new NumberFormatException();
-                coins = parsed;
-            } catch (NumberFormatException e) {
-                busy.remove(uuid);
-                plugin.messages().send(player, "balance.deposit-usage");
-                return;
-            }
-            if (coins > available) {
-                busy.remove(uuid);
-                plugin.messages().send(player, "balance.deposit-not-enough", available);
-                return;
-            }
-        }
-
-        // 1) 主线程先扣物（此步不可逆，失败则全额退还）
-        int taken = plugin.coinItem().takeCoins(player.getInventory(), coins);
-        long cents = CoinMath.coinsToBalanceCents(taken, plugin.config().coinRate());
-
-        // 2) 队列事务加余额 + 审计；3) 回主线程反馈/退还
-        plugin.ledger().deposit(uuid, cents, System.currentTimeMillis(),
-                        "inventory", "coins=" + taken, "error.internal")
-                .whenComplete((r, t) -> plugin.scheduler().run(player, () -> {
-                    busy.remove(uuid);
-                    boolean ok = t == null && r != null && r.ok;
-                    if (!ok && player.isOnline()) {
-                        // 失败：物品原额退回背包
-                        int back = plugin.coinItem().giveCoins(player.getInventory(), taken);
-                        if (back > 0) {
-                            plugin.getLogger().warning("deposit refund overflow " + back + " for " + uuid);
-                        }
-                        if (r != null && !r.ok) {
-                            plugin.messages().send(player, "balance.failed",
-                                    plugin.messages().raw(r.code, r.args));
-                        } else {
-                            plugin.messages().send(player, "balance.failed", "内部错误");
-                        }
-                    } else if (ok && player.isOnline()) {
-                        plugin.messages().send(player, "balance.deposit-success",
-                                taken, Money.format(cents), Money.format(r.value));
-                    }
-                }));
-    }
-
-    private void handleWithdraw(Player player, String amountArg) {
-        UUID uuid = player.getUniqueId();
-        int coins;
-        try {
-            coins = Integer.parseInt(amountArg);
-        } catch (NumberFormatException e) {
-            plugin.messages().send(player, "balance.withdraw-invalid");
-            return;
-        }
-        if (coins <= 0) {
-            plugin.messages().send(player, "balance.withdraw-invalid");
-            return;
-        }
-        if (!busy.add(uuid)) {
-            plugin.messages().send(player, "balance.busy");
-            return;
-        }
-        int capacity = plugin.coinItem().freeCoinCapacity(player.getInventory());
-        if (capacity < coins) {
-            busy.remove(uuid);
-            plugin.messages().send(player, "balance.withdraw-no-space", (coins + 63) / 64);
-            return;
-        }
-        long cost = CoinMath.coinsToBalanceCents(coins, plugin.config().coinRate());
-
-        // 1) 队列事务先扣余额 + 审计；2) 回主线程发放；3) 发放不完整补偿退回余额
-        plugin.ledger().withdraw(uuid, cost, System.currentTimeMillis(),
-                        "inventory", "coins=" + coins, "balance.withdraw-insufficient")
-                .whenComplete((r, t) -> plugin.scheduler().run(player, () -> {
-                    busy.remove(uuid);
-                    boolean ok = t == null && r != null && r.ok;
-                    if (!ok) {
-                        if (player.isOnline()) {
-                            if (r != null && !r.ok) {
-                                plugin.messages().sendFail(player, r);
-                            } else {
-                                plugin.messages().send(player, "error.internal");
-                            }
-                        }
-                        return;
-                    }
-                    if (!player.isOnline()) {
-                        // 玩家已离线无法发放物品：全额补偿退回余额（净零）
-                        plugin.ledger().refund(uuid, cost, System.currentTimeMillis(),
-                                "withdraw-offline-compensation coins=" + coins);
-                        return;
-                    }
-                    int leftover = plugin.coinItem().giveCoins(player.getInventory(), coins);
-                    int given = coins - leftover;
-                    if (leftover > 0) {
-                        long refund = CoinMath.coinsToBalanceCents(leftover, plugin.config().coinRate());
-                        plugin.messages().send(player, "balance.withdraw-partial",
-                                coins, leftover);
-                        plugin.ledger().refund(uuid, refund, System.currentTimeMillis(),
-                                "withdraw-compensation coins=" + leftover);
-                    }
-                    if (given > 0) {
-                        plugin.messages().send(player, "balance.withdraw-success",
-                                given,
-                                Money.format(CoinMath.coinsToBalanceCents(given, plugin.config().coinRate())),
-                                Money.format(r.value));
-                    }
-                }));
+    private String labelFor(String source) {
+        return switch (source) {
+            case "COMBAT" -> "击杀奖励";
+            case "SHOP_BUY" -> "商店购买";
+            case "SHOP_SELL" -> "商店出售";
+            case "MARKET_BUY" -> "市场购买";
+            case "MARKET_SOLD" -> "市场出售";
+            case "SPECIAL_BUY" -> "特殊物品购买";
+            case "FREEZE" -> "冻结";
+            case "RELEASE" -> "解冻";
+            case "REFUND", "GUILD_DISSOLVE_REFUND" -> "退款";
+            case "CHECKIN" -> "签到";
+            case "FUND_DONATE" -> "公会捐献";
+            case "TASK_REWARD", "TASK_BONUS" -> "任务奖励";
+            case "ONLINE_REWARD" -> "在线奖励";
+            default -> "钱包变动";
+        };
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
-        if (args.length == 1) {
-            return List.of("deposit", "withdraw").stream()
-                    .filter(s -> s.startsWith(args[0].toLowerCase())).toList();
-        }
-        if (args.length == 2 && args[0].equalsIgnoreCase("deposit")) {
-            return List.of("all", "1", "10", "64").stream()
-                    .filter(s -> s.startsWith(args[1].toLowerCase())).toList();
-        }
-        return List.of();
+        return args.length == 1 ? List.of("history", "receipt").stream()
+                .filter(s -> s.startsWith(args[0])).toList() : List.of();
     }
 }

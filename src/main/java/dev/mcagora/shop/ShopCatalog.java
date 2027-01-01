@@ -4,10 +4,9 @@ import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
-import java.math.BigDecimal;
+import dev.mcagora.util.Money;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -34,16 +33,18 @@ public final class ShopCatalog {
         this.categoryOrder = yaml.getConfigurationSection("categories") == null
                 ? List.of() : List.copyOf(yaml.getConfigurationSection("categories").getKeys(false));
         ConfigurationSection cats = yaml.getConfigurationSection("categories");
-        if (cats == null) return;
+        if (cats == null) throw new IllegalStateException("shop.yml categories 缺失，拒绝加载");
         for (String cat : categoryOrder) {
             List<Map<?, ?>> items = cats.getMapList(cat);
+            int index = 0;
             for (Map<?, ?> item : items) {
+                String key = "shop.yml categories." + cat + "[" + index++ + "].";
                 Object matObj = item.get("material");
-                if (matObj == null) continue;
-                Material mat = Material.matchMaterial(String.valueOf(matObj));
-                if (mat == null) continue;
-                long buy = MoneyParse.cents(String.valueOf(item.get("buy")));
-                if (buy <= 0) continue;
+                Material mat = matObj == null ? null : Material.matchMaterial(String.valueOf(matObj));
+                if (mat == null || mat == Material.AIR || byMaterial.containsKey(mat.name())) {
+                    throw new IllegalStateException(key + "material 无效或重复，拒绝加载");
+                }
+                long buy = price(item.get("buy"), key + "buy");
                 Long sellOverride = null;
                 boolean sellable = true;
                 Object sell = item.get("sell");
@@ -52,7 +53,8 @@ public final class ShopCatalog {
                     if (s.equalsIgnoreCase("none") || s.equalsIgnoreCase("false")) {
                         sellable = false;
                     } else {
-                        sellOverride = MoneyParse.cents(s);
+                        sellOverride = price(s, key + "sell");
+                        if (sellOverride > buy) throw new IllegalStateException(key + "sell 高于买价，拒绝加载");
                     }
                 }
                 byMaterial.put(mat.name(), new Entry(mat, cat, buy, sellOverride, sellable));
@@ -83,14 +85,13 @@ public final class ShopCatalog {
         return byMaterial.values();
     }
 
-    private static final class MoneyParse {
-        static long cents(String v) {
-            try {
-                return new BigDecimal(v).setScale(2, java.math.RoundingMode.HALF_UP)
-                        .movePointRight(2).longValueExact();
-            } catch (Exception e) {
-                return -1;
-            }
+    private static long price(Object value, String field) {
+        try {
+            long cents = Money.parseCents(String.valueOf(value));
+            if (cents > 0 && cents <= Long.MAX_VALUE / 512) return cents;
+        } catch (NumberFormatException ignored) {
+            // 只报告字段，不回显原始配置。
         }
+        throw new IllegalStateException(field + " 需为正数且最多两位小数，整单不得溢出，拒绝加载");
     }
 }

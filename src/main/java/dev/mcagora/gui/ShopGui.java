@@ -17,7 +17,7 @@ import java.util.List;
 
 /**
  * 商店 GUI（§4.2）：分类页 → 商品页（点击购买 1 件；潜行+点击购买 16 件）。
- * 出售走 /shop sell 命令（GUI 底部按钮提示）。写操作经 ShopCommand 服务入口。
+ * 底部按钮出售主手一件，和命令、网页使用相同的校验与结算。
  */
 public final class ShopGui {
 
@@ -94,7 +94,7 @@ public final class ShopGui {
             lore.add(color("&e点击购买 1 件 &7| 潜行点击 &e16 件"));
             // 原版商品不写显示名，客户端按本地语言显示商品名（D-029）
             inv.setItem(i, MenuHolder.button(plugin, new ItemStack(e.material()),
-                    "buy:" + e.material().name(), null, lore));
+                    "buy:" + e.material().name() + ":" + e.buyCents(), null, lore));
         }
         inv.setItem(45, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "back",
                 color("&7分类"), List.of()));
@@ -102,9 +102,15 @@ public final class ShopGui {
             inv.setItem(47, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "prev",
                     color("&7上一页"), List.of()));
         }
-        inv.setItem(49, MenuHolder.button(plugin, new ItemStack(Material.GOLD_NUGGET), "sellhint",
-                color("&e出售物品？"), List.of(color("&7命令：&f/shop sell <物品|hand> [数量]"),
-                        color("&7或直接 &f/shop sell hand"))));
+        var hand = viewer.getInventory().getItemInMainHand();
+        var offer = plugin.shopCatalog().entry(hand.getType());
+        if (offer != null && offer.sellable() && !hand.hasItemMeta()) {
+            var selected = dev.mcagora.shop.ShopSellOps.snapshot(plugin, viewer.getInventory().getHeldItemSlot(), hand);
+            long unit = offer.sellCents(rate);
+            inv.setItem(49, MenuHolder.button(plugin, new ItemStack(hand.getType()),
+                    "sell:" + dev.mcagora.shop.ShopSellOps.version(selected) + ":" + unit, null,
+                    List.of(color("&e点击出售主手 1 件，收入 " + Money.format(unit) + " 金币"))));
+        }
         if (page + 1 < pages) {
             inv.setItem(51, MenuHolder.button(plugin, new ItemStack(Material.ARROW), "next",
                     color("&7下一页"), List.of()));
@@ -124,19 +130,27 @@ public final class ShopGui {
             case "back" -> open(player, null, 0);
             case "prev" -> open(player, holder.category, holder.page - 1);
             case "next" -> open(player, holder.category, holder.page + 1);
-            case "sellhint" -> {
-                player.closeInventory();
-                plugin.messages().sendSuggest(player, "shop.sell-hint", "/shop sell hand");
-            }
             default -> {
                 if (a.startsWith("cat:")) {
                     open(player, a.substring(4), 0);
                 } else if (a.startsWith("buy:")) {
-                    Material mat = Material.matchMaterial(a.substring(4));
+                    String[] parts = a.split(":");
+                    Material mat = Material.matchMaterial(parts[1]);
                     if (mat == null) return;
                     int qty = event.isShiftClick() ? 16 : 1;
                     player.closeInventory();
-                    plugin.shopCommand().buyDirect(player, mat.name(), qty);
+                    plugin.shopCommand().buyDirect(player, mat.name(), qty, Long.parseLong(parts[2]));
+                } else if (a.startsWith("sell:")) {
+                    var hand = player.getInventory().getItemInMainHand();
+                    var selected = dev.mcagora.shop.ShopSellOps.snapshot(plugin, player.getInventory().getHeldItemSlot(), hand);
+                    var entry = plugin.shopCatalog().entry(hand.getType());
+                    if (selected == null || entry == null || !a.equals("sell:" + dev.mcagora.shop.ShopSellOps.version(selected)
+                            + ":" + entry.sellCents(plugin.config().market().shopSellRate()))) {
+                        plugin.messages().send(player, "asset.changed");
+                        return;
+                    }
+                    player.closeInventory();
+                    plugin.shopCommand().doSell(player, "hand", 1);
                 }
             }
         }

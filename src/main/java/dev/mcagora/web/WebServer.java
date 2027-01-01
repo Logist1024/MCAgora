@@ -12,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 
@@ -41,6 +43,7 @@ public final class WebServer {
     private static final List<String> LOOPBACK = List.of("127.0.0.1", "localhost", "::1");
 
     private final HttpServer server;
+    private final ExecutorService workers;
     private final WebSupport.SessionManager sessions;
     private final WebSupport.LoginRateLimiter limiter;
     private final WebApi api;
@@ -59,11 +62,12 @@ public final class WebServer {
         this.maxBodyBytes = maxBodyBytes;
         this.cookieSecurity = https ? "; Secure" : "";
         server.createContext("/", this::handle);
-        server.setExecutor(Executors.newFixedThreadPool(2, r -> {
+        workers = Executors.newFixedThreadPool(2, r -> {
             Thread t = new Thread(r, "McAgora-Web");
             t.setDaemon(true);
             return t;
-        }));
+        });
+        server.setExecutor(workers);
     }
 
     /**
@@ -110,6 +114,7 @@ public final class WebServer {
 
     public void stop() {
         server.stop(0);
+        workers.shutdownNow();
     }
 
     public int port() {
@@ -133,9 +138,13 @@ public final class WebServer {
             BiConsumer<Integer, String> respond = (status, json) -> {
                 if (done.compareAndSet(false, true)) {
                     try {
-                        respond(ex, status, json);
-                    } catch (IOException e) {
-                        // 连接已断开
+                        // 慢客户端不能占住 SQLite 写队列或 Bukkit 主线程。
+                        workers.execute(() -> {
+                            try { respond(ex, status, json); }
+                            catch (IOException disconnected) { ex.close(); }
+                        });
+                    } catch (RejectedExecutionException stopped) {
+                        ex.close();
                     }
                 }
             };

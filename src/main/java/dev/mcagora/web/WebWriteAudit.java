@@ -42,7 +42,7 @@ public final class WebWriteAudit {
                     + ("auto".equals(action) && b.has("on") ? " on=" + str(b, "on") : "");
             case "/api/market/execute" -> "market:" + action + " id=" + str(b, "id");
             case "/api/shop/buy" -> "shop:buy item=" + str(b, "item")
-                    + " qty=" + shopQty(b);
+                    + " qty=" + str(b, "qty");
             case "/api/shop/sell" -> "shop:sell item=" + str(b, "item")
                     + " qty=" + str(b, "qty");
             case "/api/market/list" -> "market:list slot=" + str(b, "slot")
@@ -51,7 +51,7 @@ public final class WebWriteAudit {
             case "/api/mail/claim" -> "mail:claim " + (b.has("all") && b.get("all").isJsonPrimitive()
                     && b.get("all").getAsBoolean() ? "all" : "id=" + str(b, "id"));
             default -> path == null ? "?" : path;
-        };
+        } + (b.has("operationId") ? " op=" + str(b, "operationId") : "");
     }
 
     private static String guildDetail(String action, JsonObject b) {
@@ -63,18 +63,6 @@ public final class WebWriteAudit {
             case "dissolve" -> "";
             default -> "";
         };
-    }
-
-    /** 与 PluginWebApi.shopBuy 的 1..512 夹取一致，审计记录“生效后”的数量。 */
-    private static String shopQty(JsonObject b) {
-        int q;
-        try {
-            q = b.has("qty") && b.get("qty").isJsonPrimitive()
-                    ? Integer.parseInt(b.get("qty").getAsString().trim()) : 1;
-        } catch (NumberFormatException e) {
-            q = 1;
-        }
-        return String.valueOf(Math.max(1, Math.min(512, q)));
     }
 
     private static String str(JsonObject o, String key) {

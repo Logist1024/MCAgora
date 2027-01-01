@@ -1,14 +1,10 @@
 package dev.mcagora.task;
 
 import dev.mcagora.McAgoraPlugin;
-import dev.mcagora.util.Result;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 
-import java.sql.PreparedStatement;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -24,7 +20,7 @@ public final class ScheduledTasks {
     private BukkitTask minuteTask;
     private BukkitTask seenTask;
     private BukkitTask halfMinuteTask;
-    private volatile String lastBackupDay = "";
+    private final BackupSchedule backup = new BackupSchedule();
 
     public ScheduledTasks(McAgoraPlugin plugin) {
         this.plugin = plugin;
@@ -71,7 +67,9 @@ public final class ScheduledTasks {
                 dev.mcagora.market.DeliveryFlow.pump(plugin);
             }
         }));
-        plugin.delivery().escrowSweep(now);
+        plugin.delivery().escrowSweep(now).whenComplete((n, t) -> {
+            if (t != null) plugin.getLogger().warning("[market] 托管回填失败，等待下轮重试");
+        });
         dev.mcagora.market.DeliveryFlow.pump(plugin);
     }
 
@@ -82,7 +80,9 @@ public final class ScheduledTasks {
             online.add(p.getUniqueId());
         }
         if (online.isEmpty()) return;
-        plugin.daily().onlineTick(online, 60, now);
+        plugin.daily().onlineTick(online, 60, now).whenComplete((r, t) -> {
+            if (t != null || r == null || !r.ok) plugin.getLogger().warning("[daily] 在线时长更新失败");
+        });
     }
 
     /**
@@ -107,14 +107,8 @@ public final class ScheduledTasks {
     }
 
     private void maybeBackup(long now) {
-        if (!plugin.config().backupEnabled()) return;
-        String today = LocalDate.now(plugin.config().timezone()).toString();
-        if (today.equals(lastBackupDay)) return;
-        LocalDateTime ldt = LocalDateTime.now(plugin.config().timezone());
-        boolean reached = ldt.toLocalTime().isAfter(plugin.config().backupTime())
-                || ldt.toLocalTime().equals(plugin.config().backupTime());
-        if (!reached) return;
-        lastBackupDay = today;
-        plugin.backup().runNow();
+        var config = plugin.config();
+        if (!config.backupEnabled() || !backup.due(now, config.timezone(), config.backupTime())) return;
+        plugin.backup().runAt(now).whenComplete((r, t) -> backup.finish(t == null && r != null && r.ok));
     }
 }

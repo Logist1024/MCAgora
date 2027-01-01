@@ -1,4 +1,4 @@
-/* McAgora 网页控制台 v0.6.0 —— 精修浅色阅读风格（参考 Minecraft Wiki / MediaWiki Vector）。
+/* McAgora 网页控制台 —— 精修浅色阅读风格（参考 Minecraft Wiki / MediaWiki Vector）。
    约束：CSP style-src 'self'，禁止内联样式；所有动态宽度/背景由 JS 设置（el.style）。
    ------------------------------------------------------------------ */
 :root{

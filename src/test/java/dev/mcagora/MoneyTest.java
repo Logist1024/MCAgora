@@ -54,6 +54,17 @@ class MoneyTest {
     }
 
     @Test
+    void extremeValuesDoNotWrapOrPromoteInput() {
+        assertEquals("-92233720368547758.08", Money.format(Long.MIN_VALUE));
+        assertEquals(Long.MAX_VALUE, Money.parseCents(Money.format(Long.MAX_VALUE)));
+        assertEquals(Long.MIN_VALUE, Money.parseCents(Money.format(Long.MIN_VALUE)));
+        assertEquals(461_168_601_842_738_790L, Money.feeCents(Long.MAX_VALUE, 50));
+        assertThrows(NumberFormatException.class, () -> Money.parseCents("92233720368547758.08"));
+        assertThrows(NumberFormatException.class, () -> Money.parseCents("1e10"));
+        assertThrows(NumberFormatException.class, () -> Money.parsePermille("1e-3"));
+    }
+
+    @Test
     void permilleRangeAndStep() {
         assertEquals(0, Money.parsePermille("0"));
         assertEquals(0, Money.parsePermille("0.000"));

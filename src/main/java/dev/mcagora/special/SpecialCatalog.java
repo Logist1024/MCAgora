@@ -4,7 +4,7 @@ import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
-import java.math.BigDecimal;
+import dev.mcagora.util.Money;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,24 +30,28 @@ public final class SpecialCatalog {
 
     public SpecialCatalog(YamlConfiguration yaml) {
         ConfigurationSection items = yaml.getConfigurationSection("items");
-        if (items == null) return;
+        if (items == null) throw new IllegalStateException("special-items.yml items 缺失，拒绝加载");
         for (String id : items.getKeys(false)) {
+            String path = "special-items.yml items." + id;
             ConfigurationSection s = items.getConfigurationSection(id);
-            if (s == null) continue;
+            if (s == null) throw new IllegalStateException(path + " 不是物品配置，拒绝加载");
             Material mat = Material.matchMaterial(s.getString("material", ""));
-            if (mat == null) continue;
+            if (mat == null || mat == Material.AIR) throw new IllegalStateException(path + ".material 无效，拒绝加载");
             Category cat;
             try {
                 cat = Category.valueOf(s.getString("category", "FUNCTION"));
             } catch (IllegalArgumentException e) {
-                cat = Category.FUNCTION;
+                throw new IllegalStateException(path + ".category 无效，拒绝加载");
             }
             long price;
             try {
-                price = new BigDecimal(s.getString("price", "0"))
-                        .setScale(2, java.math.RoundingMode.HALF_UP).movePointRight(2).longValueExact();
-            } catch (Exception e) {
-                continue;
+                price = Money.parseCents(s.getString("price", "0"));
+                if (price <= 0 || price > Long.MAX_VALUE / 512) throw new NumberFormatException();
+            } catch (NumberFormatException e) {
+                throw new IllegalStateException(path + ".price 需为正数且最多两位小数，整单不得溢出，拒绝加载");
+            }
+            if (s.contains("limited") && (!s.isInt("limited") || s.getInt("limited") < 0)) {
+                throw new IllegalStateException(path + ".limited 须为非负整数，拒绝加载");
             }
             List<String> lore = s.getStringList("lore");
             byId.put(id, new Entry(id, s.getString("name", id), cat, mat,

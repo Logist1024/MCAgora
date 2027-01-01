@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 2026-12-24 D-047 回归守卫：市场数量平方复制的根因是“bytes 里带整组 amount，quantity 又记一遍”。
  * 无 Bukkit 运行端无法直接解码真实 ItemStack，本测试在源码层锁定数量契约：
  * 1) {@code ItemCodec.encode} 必须先归一化为单件再序列化；
- * 2) {@code DeliveryFlow} 的两条发放路径（待投递/邮箱领取）都先强制 amount=1，再按 quantity 循环；
+ * 2) {@code DeliveryFlow} 的共用发放适配器先强制 amount=1，再按 quantity 循环；
  * 3) 商店模板与挂单数量走独立 quantity 字段。
  */
 class DeliveryAmountContractTest {
@@ -32,33 +32,24 @@ class DeliveryAmountContractTest {
     }
 
     @Test
-    void deliveryForcesUnitAmountBeforeBothLoops() throws Exception {
+    void bothFlowsShareOneNormalizedInventoryAdapter() throws Exception {
         String flow = read("src/main/java/dev/mcagora/market/DeliveryFlow.java");
         int firstSet = flow.indexOf("item.setAmount(1)");
-        int firstLoop = flow.indexOf("for (int i = 0; i < total; i++)");
-        int secondSet = flow.indexOf("item.setAmount(1)", firstSet + 1);
-        int secondLoop = flow.indexOf("for (int i = 0; i < row.quantity(); i++)");
-        assertTrue(firstSet > 0 && firstLoop > firstSet,
-                "deliverOne：必须先 setAmount(1)，再按 total 循环 addItem");
-        assertTrue(secondSet > firstSet && secondLoop > secondSet,
-                "claim：必须先 setAmount(1)，再按 row.quantity() 循环 addItem");
-        assertEquals(2, flow.split("item\\.setAmount\\(1\\)", -1).length - 1,
-                "两条投递路径都必须有单件归一化");
+        assertTrue(firstSet > 0 && flow.indexOf("addItem(item.clone())") > firstSet);
+        assertEquals(2, flow.split("inventory\\(plugin\\)", -1).length - 1,
+                "邮箱和待投递都必须经过同一归一化适配器；循环数量另有行为回归");
     }
 
     @Test
     void shopAndMarketPassQuantitySeparatelyFromItemTemplate() throws Exception {
-        String shop = read("src/main/java/dev/mcagora/command/ShopCommand.java");
-        int template = shop.indexOf("new ItemStack(entry.material(), 1)");
-        int enqueue = shop.indexOf("DeliveryService.enqueue(conn, u.uuid", template);
-        assertTrue(template > 0 && enqueue > template,
-                "商店购买应以 1 件模板 + 独立 qty 入队");
-        String market = read("src/main/java/dev/mcagora/command/MarketCommand.java");
-        assertTrue(market.contains("ItemCodec.encode(plugin, listed)"),
-                "挂单仍经 ItemCodec.encode（已统一归一化单件）");
-        assertTrue(market.contains("plugin.market().list(u.uuid, bytes, name, qty, unitPrice, now)"),
-                "挂单数量必须作为独立 quantity 传给 MarketService.list");
-        assertTrue(market.contains("ItemCodec.nameOf(item), item.getAmount()"),
-                "上架失败回退：bytes 为单件模板，quantity 用原物品数量（item.getAmount()）");
+        String shop = read("src/main/java/dev/mcagora/shop/TradeActions.java");
+        String trade = read("src/main/java/dev/mcagora/shop/TradeService.java").replaceAll("\\s+", " ");
+        String inventory = read("src/main/java/dev/mcagora/shop/ShopSellOps.java");
+        assertTrue(shop.contains("new ItemStack(entry.material(), 1)")
+                && trade.contains("order.quantity, DeliveryService.REASON_SHOP"), "单件模板 + 独立购买量");
+        assertTrue(inventory.contains("ItemCodec.encode("), "挂单快照保留单件模板");
+        assertTrue(trade.contains("market.listInTx(") && trade.contains("order.quantity, order.unitCents"),
+                "挂单数量单独传递");
+        assertTrue(trade.contains("order.item.name, removed,"), "失败时只退回实际移除量");
     }
 }

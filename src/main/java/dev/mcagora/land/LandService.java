@@ -1,6 +1,7 @@
 package dev.mcagora.land;
 
 import dev.mcagora.audit.AuditLog;
+import dev.mcagora.cache.Views.GuildSnapshot;
 import dev.mcagora.guild.GuildService;
 import dev.mcagora.guild.Role;
 import dev.mcagora.db.Database;
@@ -16,12 +17,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * 领地领域服务（决策 D-039~D-046）：主世界按区块租地 / 续租 / 自动续费开关 / 日结（补跑幂等）/
@@ -59,15 +61,15 @@ public final class LandService {
     private final Supplier<LandRules> rules;
     private final Supplier<ZoneId> zone;
 
-    /** plotKey → 租约快照；guildId → plotKey 集合。仅队列线程在 COMMIT 成功后更新。 */
-    private final Map<Long, LeaseView> byPlot = new ConcurrentHashMap<>();
-    private final Map<Integer, List<Long>> byGuild = new ConcurrentHashMap<>();
-
-    /** 待应用缓存补丁（仅队列线程访问；afterCommitPatch 中消费）。null=行已删除。 */
-    private final java.util.LinkedHashMap<Long, LeaseView> pendingPatches = new java.util.LinkedHashMap<>();
-    /** 事务内受影响公会快照（资金池可能已变动，须回填公会缓存）。 */
-    private final java.util.LinkedHashMap<Integer, dev.mcagora.cache.Views.GuildSnapshot> pendingGuildSnaps =
-            new java.util.LinkedHashMap<>();
+    /** 两个索引整体发布；读者不可能看到重建中的空公会或部分租约。 */
+    private record Index(Map<Long, LeaseView> plots, Map<Integer, List<LeaseView>> guilds) {
+        static Index of(Map<Long, LeaseView> plots) {
+            var guilds = plots.values().stream().collect(Collectors.groupingBy(
+                    LeaseView::guildId, Collectors.toUnmodifiableList()));
+            return new Index(Map.copyOf(plots), Map.copyOf(guilds));
+        }
+    }
+    private volatile Index index = Index.of(Map.of());
 
     public LandService(Database db, WriteQueue queue, Supplier<LandRules> rules,
                        Supplier<ZoneId> zone,
@@ -82,22 +84,13 @@ public final class LandService {
     // ---------- 启动全量加载 ----------
 
     public void loadCacheNow() throws Exception {
-        queue.joinNow(conn -> {
-            byPlot.clear();
-            byGuild.clear();
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT plot_id, cx, cz, guild_id, tier, auto_renew, paid_until_day, "
-                            + "grace_until_day, state, last_settled_day, rented_at FROM land_leases")) {
-                try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) {
-                        LeaseView v = toView(readLease(rs));
-                        byPlot.put(v.plotKey(), v);
-                        byGuild.computeIfAbsent(v.guildId(), k -> new ArrayList<>()).add(v.plotKey());
-                    }
-                }
-            }
+        var result = queue.joinNow(conn -> {
+            Map<Long, LeaseView> plots = new HashMap<>();
+            for (var row : allLeases(conn)) plots.put(row.plotKey, toView(row));
+            index = Index.of(plots);
             return Result.success(null);
         });
+        if (!result.ok) throw new IllegalStateException("租约缓存加载失败: " + result.code);
     }
 
     // ---------- 租地（会长/干部代付） ----------
@@ -121,14 +114,14 @@ public final class LandService {
                     Result.fail("land.too-close-spawn", r.spawnRentRadius()));
         }
         String tier = premium ? LeaseView.TIER_PREMIUM : LeaseView.TIER_NORMAL;
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
             if (!officerOrAbove(conn, guildId, actor)) return Result.fail("land.no-perm");
             if (leaseRow(conn, plotKey) != null) return Result.fail("land.plot-taken");
             int limit = premium ? r.maxPremiumPerGuild() : r.maxNormalPerGuild();
             if (limit > 0 && countTierPlots(conn, guildId, tier) >= limit) {
                 return Result.fail(premium ? "land.limit-premium" : "land.limit-normal", limit);
             }
-            long cost = (long) days * r.rentCents(tier);
+            long cost = Math.multiplyExact(days, r.rentCents(tier));
             if (!GuildService.tryPayFund(conn, guildId, cost, now, Ids.fmt(actor),
                     AuditLog.LAND_RENT, "plot=" + plotKey + " cx=" + cx + " cz=" + cz
                             + " days=" + days + " tier=" + tier)) {
@@ -138,7 +131,8 @@ public final class LandService {
             String paidUntil = DayKey.plusDays(today, days - 1);
             insertLease(conn, plotKey, cx, cz, guildId, tier, r.autoRenewDefault(),
                     paidUntil, today, now);
-            patchCacheInTx(conn, plotKey);
+            LeaseCosts.paid(conn, plotKey, paidUntil, days, r.rentCents(tier));
+            patch.plot(conn, plotKey);
             return Result.success(new RentResult(plotKey, tier, days, cost, paidUntil));
         });
     }
@@ -152,7 +146,7 @@ public final class LandService {
             return CompletableFuture.completedFuture(
                     Result.fail("land.days-invalid", 1, r.maxPrepaidDays()));
         }
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
             if (!officerOrAbove(conn, guildId, actor)) return Result.fail("land.no-perm");
             LeaseRow lease = leaseRow(conn, plotKey);
             if (lease == null) return Result.fail("land.plot-free");
@@ -170,7 +164,7 @@ public final class LandService {
                     return Result.fail("land.prepaid-cap", r.maxPrepaidDays());
                 }
             }
-            long cost = (long) days * r.rentCents(lease.tier);
+            long cost = Math.multiplyExact(days, r.rentCents(lease.tier));
             if (!GuildService.tryPayFund(conn, guildId, cost, now, Ids.fmt(actor),
                     AuditLog.LAND_RENEW_MANUAL, "plot=" + plotKey + " days=" + days
                             + " paid_until=" + newPaid)) {
@@ -178,7 +172,8 @@ public final class LandService {
             }
             updateLease(conn, plotKey, lease.tier, lease.autoRenew, newPaid, null,
                     LeaseView.ACTIVE, lease.lastSettledDay, now);
-            patchCacheInTx(conn, plotKey);
+            LeaseCosts.paid(conn, plotKey, newPaid, days, r.rentCents(lease.tier));
+            patch.plot(conn, plotKey);
             return Result.success(new RentResult(plotKey, lease.tier, days, cost, newPaid));
         });
     }
@@ -187,7 +182,7 @@ public final class LandService {
 
     public CompletableFuture<Result<Boolean>> setAuto(int guildId, UUID actor, long plotKey,
                                                       boolean on, long now) {
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
             if (!officerOrAbove(conn, guildId, actor)) return Result.fail("land.no-perm");
             LeaseRow lease = leaseRow(conn, plotKey);
             if (lease == null) return Result.fail("land.plot-free");
@@ -196,36 +191,33 @@ public final class LandService {
                     lease.graceUntilDay, lease.state, lease.lastSettledDay, now);
             AuditLog.write(conn, now, Ids.fmt(actor), AuditLog.LAND_AUTO_SET, null,
                     "plot:" + plotKey, "auto_renew=" + on);
-            patchCacheInTx(conn, plotKey);
+            patch.plot(conn, plotKey);
             return Result.success(on);
         });
     }
 
-    // ---------- 主动退租（决策 D-044：剩余整天数 × 日租退入公会资金池） ----------
+    // ---------- 主动退租（剩余整天按分段实付退入公会资金池） ----------
 
     public CompletableFuture<Result<UnrentResult>> unrent(int guildId, UUID actor, long plotKey,
                                                           long now) {
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
             if (!officerOrAbove(conn, guildId, actor)) return Result.fail("land.no-perm");
             LeaseRow lease = leaseRow(conn, plotKey);
             if (lease == null) return Result.fail("land.plot-free");
             if (lease.guildId != guildId) return Result.fail("land.not-owner");
             String today = DayKey.of(now, zone.get());
             int refundDays = Math.max(0, DayKey.diffDays(lease.paidUntilDay, today));
-            long refund = refundDays * rules.get().rentCents(lease.tier);
-            if (refund > 0) {
-                GuildService.creditFund(conn, guildId, refund, now, Ids.fmt(actor),
-                        AuditLog.LAND_UNRENT, "plot=" + plotKey + " days=" + refundDays
-                                + " tier=" + lease.tier);
-            } else {
-                AuditLog.write(conn, now, Ids.fmt(actor), AuditLog.LAND_UNRENT, 0L,
-                        "plot:" + plotKey, "days=0 tier=" + lease.tier);
-            }
+            if (today.compareTo(lease.lastSettledDay) < 0) return Result.fail("land.refund-review");
+            var costs = LeaseCosts.refund(conn, plotKey, today, lease.paidUntilDay);
+            if (costs.isEmpty()) return Result.fail("land.refund-review");
+            long refund = costs.getAsLong();
+            GuildService.creditFund(conn, guildId, refund, now, Ids.fmt(actor),
+                    AuditLog.LAND_UNRENT, "plot=" + plotKey + " days=" + refundDays
+                            + " tier=" + lease.tier + " rented_at=" + lease.rentedAt);
             deleteLease(conn, plotKey);
-            patchCacheInTx(conn, plotKey);
-            // 退款改了资金池，需回填公会快照（行已删除，patchCacheInTx 不会带出公会快照）
-            var snap = GuildService.snapshotOf(conn, guildId);
-            if (snap != null) pendingGuildSnaps.put(guildId, snap);
+            patch.plot(conn, plotKey);
+            // 租约行已删除，需单独刷新公款快照。
+            patch.guild(conn, guildId);
             return Result.success(new UnrentResult(plotKey, refundDays, refund));
         });
     }
@@ -233,36 +225,34 @@ public final class LandService {
     // ---------- 日结（依据 last_settled_day 逐日补跑，幂等） ----------
 
     public CompletableFuture<SettlementReport> settleAll(long now) {
-        List<LandNotice> notices = new ArrayList<>();
-        List<Long> released = new ArrayList<>();
-        int[] processed = new int[1];
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
+            List<LandNotice> notices = new ArrayList<>();
+            List<Long> released = new ArrayList<>();
+            int processed = 0;
             String today = DayKey.of(now, zone.get());
             LandRules r = rules.get();
             List<LeaseRow> rows = allLeases(conn);
             for (LeaseRow lease : rows) {
                 if (LeaseView.RELEASING.equals(lease.state)) continue;
                 if (!guildActive(conn, lease.guildId)) {
-                    processed[0]++;
+                    processed++;
                     releaseWithinTx(conn, lease, today, now, notices, released);
-                    patchCacheInTx(conn, lease.plotKey);
+                    patch.plot(conn, lease.plotKey);
                     continue;
                 }
                 if (DayKey.diffDays(today, lease.lastSettledDay) <= 0) continue;
-                processed[0]++;
-                settleLease(conn, lease, today, r, now, notices, released);
+                processed++;
+                settleLease(conn, patch, lease, today, r, now, notices, released);
             }
-            Result<SettlementReport> out = Result.success(new SettlementReport(
-                    processed[0], List.copyOf(notices), List.copyOf(released)));
-            notices.clear();
-            released.clear();
-            return out;
-        }).thenApply(rr -> rr.ok ? rr.value
-                : new SettlementReport(0, List.of(), List.of()));
+            return Result.success(new SettlementReport(processed, List.copyOf(notices), List.copyOf(released)));
+        }).thenApply(result -> {
+            if (!result.ok) throw new IllegalStateException("租约日结失败: " + result.code);
+            return result.value;
+        });
     }
 
     /** 单条租约逐日推进（事务内）。 */
-    private void settleLease(Connection conn, LeaseRow lease, String today, LandRules r,
+    private void settleLease(Connection conn, Patch patch, LeaseRow lease, String today, LandRules r,
                              long now, List<LandNotice> notices, List<Long> released)
             throws SQLException {
         String state = lease.state;
@@ -270,13 +260,6 @@ public final class LandService {
         String graceUntil = lease.graceUntilDay;
         boolean auto = lease.autoRenew == 1;
         long rent = r.rentCents(lease.tier);
-
-        if (!guildActive(conn, lease.guildId)) {
-            releaseWithinTx(conn, lease, DayKey.plusDays(lease.lastSettledDay, 1),
-                    now, notices, released);
-            patchCacheInTx(conn, lease.plotKey);
-            return;
-        }
 
         String lastSettled = lease.lastSettledDay;
         while (DayKey.diffDays(today, lastSettled) > 0) {
@@ -319,7 +302,9 @@ public final class LandService {
                 case LeaseView.GRACE -> {
                     if (DayKey.diffDays(d, graceUntil) > 0) {
                         releaseWithinTx(conn, lease, d, now, notices, released);
-                        patchCacheInTx(conn, lease.plotKey);
+                        patch.plot(conn, lease.plotKey);
+                        // 补跑可能前几日已扣费，今日释放时租约已删，不能从该行读回公款。
+                        patch.guild(conn, lease.guildId);
                         return;
                     } else if (auto) {
                         if (GuildService.tryPayFund(conn, lease.guildId, rent, now, "server",
@@ -341,7 +326,7 @@ public final class LandService {
 
         updateLease(conn, lease.plotKey, lease.tier, auto ? 1 : 0, paidUntil, graceUntil,
                 state, lastSettled, now);
-        patchCacheInTx(conn, lease.plotKey);
+        patch.plot(conn, lease.plotKey);
     }
 
     /** 释放（事务内，决策 D-043）：直接删除租约 + 审计 + 通知，不清空容器。 */
@@ -366,7 +351,7 @@ public final class LandService {
 
     /** 同上，并带回需派发给成员的通知（D-049：解散时也能通知成员）。 */
     public CompletableFuture<ReleaseOutcome> releaseByGuildDetailed(int guildId, String actor, long now) {
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
             List<Long> plots = new ArrayList<>();
             List<LandNotice> notices = new ArrayList<>();
             for (LeaseRow lease : allLeases(conn)) {
@@ -374,13 +359,13 @@ public final class LandService {
                 if (LeaseView.RELEASING.equals(lease.state)) {
                     deleteLease(conn, lease.plotKey);
                     plots.add(lease.plotKey);
-                    patchCacheInTx(conn, lease.plotKey);
+                    patch.plot(conn, lease.plotKey);
                     continue;
                 }
                 releaseWithinTx(conn, lease, DayKey.of(now, zone.get()), now, notices, plots);
                 AuditLog.write(conn, now, actor, AuditLog.LAND_RELEASE, null,
                         "plot:" + lease.plotKey, "reason=guild_dissolved guild=" + guildId);
-                patchCacheInTx(conn, lease.plotKey);
+                patch.plot(conn, lease.plotKey);
             }
             return Result.success(new ReleaseOutcome(plots, notices));
         }).thenApply(r -> r.ok ? r.value
@@ -392,28 +377,31 @@ public final class LandService {
      * ② 所属公会已解散/不存在的租约补释放。返回已释放 key。
      */
     public CompletableFuture<List<Long>> reconcileOnBoot(long now) {
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
             List<Long> plots = new ArrayList<>();
             List<LandNotice> notices = new ArrayList<>();
             for (LeaseRow lease : allLeases(conn)) {
                 if (LeaseView.RELEASING.equals(lease.state)) {
                     deleteLease(conn, lease.plotKey);
                     plots.add(lease.plotKey);
-                    patchCacheInTx(conn, lease.plotKey);
+                    patch.plot(conn, lease.plotKey);
                     continue;
                 }
                 if (!guildActive(conn, lease.guildId)) {
                     releaseWithinTx(conn, lease, DayKey.of(now, zone.get()), now, notices, plots);
-                    patchCacheInTx(conn, lease.plotKey);
+                    patch.plot(conn, lease.plotKey);
                 }
             }
             return Result.success(plots);
-        }).thenApply(r -> r.ok ? r.value : List.<Long>of());
+        }).thenApply(result -> {
+            if (!result.ok) throw new IllegalStateException("启动租约对账失败: " + result.code);
+            return result.value;
+        });
     }
 
     /** 管理员强制释放单个区块（不清容器，通知随结果返回）。 */
     public CompletableFuture<Result<AdminRelease>> releaseByAdmin(long plotKey, String actor, long now) {
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
             LeaseRow lease = leaseRow(conn, plotKey);
             if (lease == null) return Result.fail("land.plot-free");
             if (LeaseView.RELEASING.equals(lease.state)) return Result.fail("land.releasing");
@@ -422,14 +410,14 @@ public final class LandService {
             releaseWithinTx(conn, lease, DayKey.of(now, zone.get()), now, notices, plots);
             AuditLog.write(conn, now, actor, AuditLog.GADMIN_LAND_RELEASE, null,
                     "plot:" + plotKey, "guild=" + lease.guildId + " tier=" + lease.tier);
-            patchCacheInTx(conn, plotKey);
+            patch.plot(conn, plotKey);
             return Result.success(new AdminRelease(plotKey, List.copyOf(notices)));
         });
     }
 
     /** 登录提醒去重标记：每人每日 1 次（决策 D-010）。返回 true = 今日首次。 */
     public CompletableFuture<Boolean> markLoginNotice(int guildId, UUID player, long now) {
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
             try (PreparedStatement ps = conn.prepareStatement(
                     "INSERT OR IGNORE INTO guild_notify(guild_id, kind, day) VALUES(?,?,?)")) {
                 ps.setInt(1, guildId);
@@ -442,7 +430,7 @@ public final class LandService {
 
     /** 旧版本兼容：删除遗留 RELEASING 行（不再清容器）；行不存在则无操作。 */
     public CompletableFuture<Result<Long>> completeRelease(long plotKey, long now) {
-        return submitLandTx(conn -> {
+        return submitLandTx((conn, patch) -> {
             int n;
             try (PreparedStatement ps = conn.prepareStatement(
                     "DELETE FROM land_leases WHERE plot_id=? AND state='RELEASING'")) {
@@ -453,7 +441,7 @@ public final class LandService {
                 AuditLog.write(conn, now, "server", AuditLog.LAND_RELEASE_DONE, null,
                         "plot:" + plotKey, "legacy_releasing");
             }
-            patchCacheInTx(conn, plotKey);
+            patch.plot(conn, plotKey);
             return Result.success(plotKey);
         });
     }
@@ -461,23 +449,16 @@ public final class LandService {
     // ---------- 查询（读缓存，主线程安全） ----------
 
     public LeaseView lease(long plotKey) {
-        return byPlot.get(plotKey);
+        return index.plots.get(plotKey);
     }
 
     public List<LeaseView> leasesOfGuild(int guildId) {
-        List<Long> plots = byGuild.get(guildId);
-        if (plots == null) return List.of();
-        List<LeaseView> out = new ArrayList<>();
-        for (long p : plots) {
-            LeaseView v = byPlot.get(p);
-            if (v != null) out.add(v);
-        }
-        return out;
+        return index.guilds.getOrDefault(guildId, List.of());
     }
 
     /** 全部租约快照（网页地图用；只读）。 */
     public List<LeaseView> leasesOfAll() {
-        return List.copyOf(byPlot.values());
+        return List.copyOf(index.plots.values());
     }
 
     /** 公会日租金总额（分）：动态预警线 = warnMultiplierDays × 此值（决策 D-009）。 */
@@ -641,36 +622,32 @@ public final class LandService {
         }
     }
 
-    /** 事务内收集缓存补丁（读回最新行；null 表示行已删除），并回填公会快照。 */
-    private void patchCacheInTx(Connection conn, long plotKey) throws SQLException {
-        LeaseRow row = leaseRow(conn, plotKey);
-        pendingPatches.put(plotKey, row == null ? null : toView(row));
-        if (row != null) {
-            dev.mcagora.cache.Views.GuildSnapshot snap =
-                    GuildService.snapshotOf(conn, row.guildId());
-            if (snap != null) pendingGuildSnaps.put(row.guildId(), snap);
-        }
-    }
+    /** 每笔事务独享；失败或提交失败时随 job 丢弃，绝不跨事务复用。 */
+    private final class Patch {
+        private final Map<Long, LeaseView> changes = new HashMap<>();
+        private final Map<Integer, GuildSnapshot> guilds = new HashMap<>();
 
-    /** 事务后缓存补丁：COMMIT 成功后在队列线程执行。 */
-    private void flushCachePatch() {
-        for (Map.Entry<Long, LeaseView> e : pendingPatches.entrySet()) {
-            if (e.getValue() == null) {
-                byPlot.remove(e.getKey());
-            } else {
-                byPlot.put(e.getKey(), e.getValue());
+        void plot(Connection conn, long plotKey) throws SQLException {
+            LeaseRow row = leaseRow(conn, plotKey);
+            changes.put(plotKey, row == null ? null : toView(row));
+            if (row != null) guild(conn, row.guildId);
+        }
+
+        void guild(Connection conn, int guildId) throws SQLException {
+            var snap = GuildService.snapshotOf(conn, guildId);
+            if (snap != null) guilds.put(guildId, snap);
+        }
+
+        void apply() {
+            if (!changes.isEmpty()) {
+                var plots = new HashMap<>(index.plots);
+                changes.forEach((key, value) -> {
+                    if (value == null) plots.remove(key);
+                    else plots.put(key, value);
+                });
+                index = Index.of(plots);
             }
-        }
-        pendingPatches.clear();
-        for (Map.Entry<Integer, dev.mcagora.cache.Views.GuildSnapshot> e
-                : pendingGuildSnaps.entrySet()) {
-            dev.mcagora.cache.Views.GuildSnapshot snap = e.getValue();
-            if (snap != null) cacheGuild.accept(snap);
-        }
-        pendingGuildSnaps.clear();
-        byGuild.clear();
-        for (LeaseView v : byPlot.values()) {
-            byGuild.computeIfAbsent(v.guildId(), k -> new ArrayList<>()).add(v.plotKey());
+            guilds.values().forEach(cacheGuild);
         }
     }
 
@@ -690,7 +667,12 @@ public final class LandService {
 
     // ---------- 提交包装 ----------
 
-    private <T> CompletableFuture<Result<T>> submitLandTx(WriteQueue.DbJob<T> job) {
-        return queue.submitTx(this::flushCachePatch, job);
+    private interface LandJob<T> {
+        Result<T> run(Connection conn, Patch patch) throws Exception;
+    }
+
+    private <T> CompletableFuture<Result<T>> submitLandTx(LandJob<T> job) {
+        var patch = new Patch();
+        return queue.submitTx(patch::apply, conn -> job.run(conn, patch));
     }
 }

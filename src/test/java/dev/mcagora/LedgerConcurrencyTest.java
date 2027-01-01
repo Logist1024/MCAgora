@@ -14,9 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * §11.3 并发一致性压测（DoD：串行队列并发压测无账目错）：
- * 多线程并发提交 提现/存入/捐献，串行队列顺序执行后必须满足：
+ * 多线程并发提交 扣款/入账/捐献，串行队列顺序执行后必须满足：
  * 1) 无负余额（余额不足必以业务失败码返回，绝不出现负数或 SQL CHECK 异常）；
- * 2) 账目守恒：玩家余额 = 初始 + Σ存入 − Σ提现成功 − Σ捐献成功；资金池 = Σ捐献成功；
+ * 2) 账目守恒：玩家余额 = 初始 + Σ入账 − Σ扣款成功 − Σ捐献成功；资金池 = Σ捐献成功；
  * 3) 每笔失败（回滚）不留任何部分变更。
  */
 class LedgerConcurrencyTest {
@@ -33,6 +33,8 @@ class LedgerConcurrencyTest {
 
             var g = TestEnv.awaitOk(env.guilds.create("admin", "公会", "G1", alice, t));
             int guildId = g.value.id();
+            TestEnv.awaitOk(env.guilds.invite(guildId, alice, bob, t));
+            TestEnv.awaitOk(env.guilds.accept(bob, guildId, t));
 
             int threads = 8;
             int opsPerThread = 60;
@@ -48,24 +50,21 @@ class LedgerConcurrencyTest {
                         String whoKey = who.toString();
                         int kind = ThreadLocalRandom.current().nextInt(3);
                         long amount = 100L * (1 + ThreadLocalRandom.current().nextInt(5)); // 1.00~5.00
-                        CompletableFuture<dev.mcagora.util.Result<Long>> job;
+                        CompletableFuture<? extends dev.mcagora.util.Result<?>> job;
+                        String opId = UUID.randomUUID().toString();
                         String type;
                         switch (kind) {
                             case 0 -> {
                                 type = "withdraw:" + whoKey;
-                                job = env.ledger.withdraw(who, amount, t,
-                                        "test", "c", "insufficient");
+                                job = env.ledger.wallet().debit(who, opId, amount, "TEST", t);
                             }
                             case 1 -> {
                                 type = "deposit:" + whoKey;
-                                job = env.ledger.deposit(who, amount, t, "test", "c", "err");
+                                job = env.ledger.wallet().credit(who, opId, amount, "TEST", t);
                             }
                             default -> {
                                 type = "donate:" + whoKey;
-                                job = env.guilds.donate(guildId, who, amount, t)
-                                        .thenApply(r -> r.ok
-                                                ? dev.mcagora.util.Result.success(r.value.newFundCents())
-                                                : dev.mcagora.util.Result.<Long>fail(r.code, r.args));
+                                job = env.guilds.donate(guildId, who, amount, t);
                             }
                         }
                         try {
@@ -107,7 +106,7 @@ class LedgerConcurrencyTest {
                      var rs = st.executeQuery("SELECT uuid, balance_cents FROM players");
                      var st2 = conn.createStatement();
                      var rs2 = st2.executeQuery("SELECT SUM(amount_cents) FROM audit_log "
-                             + "WHERE action='BALANCE_WITHDRAW'")) {
+                              + "WHERE action='WALLET_DEBIT'")) {
                     var m = new java.util.LinkedHashMap<String, Long>();
                     while (rs.next()) m.put(rs.getString(1), rs.getLong(2));
                     rs2.next();
@@ -119,18 +118,18 @@ class LedgerConcurrencyTest {
                     m.put("__audit_donate_sum", rs3.getLong(1));
                     var st4 = conn.createStatement();
                     var rs4 = st4.executeQuery("SELECT COUNT(*) FROM audit_log "
-                            + "WHERE action='BALANCE_DEPOSIT'");
+                            + "WHERE action='WALLET_CREDIT'");
                     rs4.next();
                     m.put("__audit_deposit_count", rs4.getLong(1));
                     return dev.mcagora.util.Result.success(m);
                 }
             });
-            System.out.println("[diag] DB=" + dbTruth.value);
-            System.out.println("[diag] cache alice=" + env.balanceOf(alice) + " bob=" + env.balanceOf(bob)
-                    + " fund=" + env.cache.guild(guildId).fundCents());
-            System.out.println("[diag] log deposits=" + deposits + " withdraws=" + withdraws
-                    + " donations=" + donations + " depositCount=" + depositCount
-                    + " withdrawFail=" + withdrawFail + " totalOps=" + log.size());
+            assertTrue(dbTruth.ok);
+            assertEquals(withdraws, dbTruth.value.get("__audit_withdraw_sum"));
+            assertEquals(donations, dbTruth.value.get("__audit_donate_sum"));
+            assertEquals(depositCount, dbTruth.value.get("__audit_deposit_count"));
+            assertEquals(env.balanceOf(alice), dbTruth.value.get(TestEnv.u(1)));
+            assertEquals(env.balanceOf(bob), dbTruth.value.get(TestEnv.u(2)));
 
             // 1) 守恒（并发竞态下也不会错账）；初始总额 = 2 × 500.00 = 1000.00
             assertEquals(2 * 500_00L + deposits - withdraws - donations, env.balanceOf(alice)

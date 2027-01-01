@@ -149,7 +149,7 @@ public final class TaskService {
                 continue;
             }
             if (!row.rowType().equals(type)) continue;
-            int newProgress = Math.min(row.target(), row.progress() + delta);
+            int newProgress = (int) Math.min(row.target(), (long) row.progress() + delta);
             if (newProgress >= row.target()) {
                 try (PreparedStatement up = c.prepareStatement(
                         "UPDATE player_tasks SET progress=?, completed_at=? "
@@ -161,7 +161,7 @@ public final class TaskService {
                     up.setInt(5, row.slot());
                     up.executeUpdate();
                 }
-                Ledger.addBalance(c, uuid, row.reward());
+                if (row.reward() > 0) Ledger.addBalance(c, uuid, row.reward());
                 AuditLog.write(c, now, "server", AuditLog.TASK_REWARD, row.reward(),
                         Ids.fmt(uuid), row.rowType() + " target=" + row.target());
                 done.add(new TaskDone(row.rowType(), row.target(), row.reward()));
@@ -197,7 +197,7 @@ public final class TaskService {
                     up.setString(2, today);
                     up.executeUpdate();
                 }
-                Ledger.addBalance(c, uuid, r.bonusAllCents());
+                if (r.bonusAllCents() > 0) Ledger.addBalance(c, uuid, r.bonusAllCents());
                 AuditLog.write(c, now, "server", AuditLog.TASK_BONUS, r.bonusAllCents(),
                         Ids.fmt(uuid), "all_tasks_done");
                 bonusPaid = r.bonusAllCents();
@@ -244,12 +244,11 @@ public final class TaskService {
     /** 采集/击杀缓冲 flush：批量推进并回填余额缓存；结果里带回本次刚完成的任务（供聊天提示）。 */
     public CompletableFuture<Result<FlushOutcome>> flushProgress(UUID uuid, String type, int delta,
                                                                  long now) {
-        return queue.submitTx(conn -> {
+        long[] balance = new long[1];
+        return queue.submitTx(() -> bumpBalance(uuid, balance[0]), conn -> {
             ProgressOutcome done = progress(conn, uuid, type, delta, now, rules.get(), zone.get());
-            return Result.success(new FlushOutcome(Ledger.balanceOf(conn, uuid), done));
-        }).thenApply(r -> {
-            if (r.ok) bumpBalance(uuid, r.value.balanceCents());
-            return r;
+            balance[0] = Ledger.balanceOf(conn, uuid);
+            return Result.success(new FlushOutcome(balance[0], done));
         });
     }
 
@@ -282,7 +281,7 @@ public final class TaskService {
 
     /** 当天任务列表（ensureToday 语义：读前先补生成）。 */
     public CompletableFuture<List<TaskView>> tasksOf(UUID uuid, long now) {
-        return queue.submit(conn -> {
+        return queue.submitTx(conn -> {
             String today = DayKey.of(now, zone.get());
             ensureToday(conn, uuid, today, now, rules.get());
             List<TaskView> out = new ArrayList<>();
@@ -299,7 +298,10 @@ public final class TaskService {
                 }
             }
             return Result.success(out);
-        }).thenApply(r -> r.ok ? r.value : List.<TaskView>of());
+        }).thenApply(r -> {
+            if (!r.ok) throw new IllegalStateException(r.code);
+            return r.value;
+        });
     }
 
     // ---------- 缓存补丁 ----------

@@ -1,0 +1,78 @@
+{
+  "version": "26.1.2",
+  "locale": "zh_CN",
+  "kind": "font metrics estimate, not gameplay",
+  "frames": 764,
+  "distinct_tooltips_by_slot": 1037,
+  "titles": 16,
+  "strings": 1108,
+  "characters": 306,
+  "unicode_fallback": 286,
+  "missing": [],
+  "widest_title": [
+    "样板 · 干部收件箱 · 图标",
+    101
+  ],
+  "widest_tooltip_line": [
+    "第 26–36 块：7 × 1200",
+    110
+  ],
+  "tooltip_lines_max": 9,
+  "scales": [
+    {
+      "screen": "1280x720",
+      "scale": 2,
+      "max_by_320x240": false,
+      "gui": [
+        640,
+        360
+      ],
+      "vertical_spare": 138,
+      "tip_horizontal_spare": 186
+    },
+    {
+      "screen": "1280x720",
+      "scale": 3,
+      "max_by_320x240": true,
+      "gui": [
+        427,
+        240
+      ],
+      "vertical_spare": 18,
+      "tip_horizontal_spare": 79
+    },
+    {
+      "screen": "1920x1080",
+      "scale": 2,
+      "max_by_320x240": false,
+      "gui": [
+        960,
+        540
+      ],
+      "vertical_spare": 318,
+      "tip_horizontal_spare": 346
+    },
+    {
+      "screen": "1920x1080",
+      "scale": 3,
+      "max_by_320x240": false,
+      "gui": [
+        640,
+        360
+      ],
+      "vertical_spare": 138,
+      "tip_horizontal_spare": 186
+    },
+    {
+      "screen": "1920x1080",
+      "scale": 4,
+      "max_by_320x240": true,
+      "gui": [
+        480,
+        270
+      ],
+      "vertical_spare": 48,
+      "tip_horizontal_spare": 106
+    }
+  ]
+}

@@ -93,7 +93,7 @@ public final class DailyService {
             ps.setString(4, today);
             ps.executeUpdate();
         }
-        Ledger.addBalance(c, uuid, reward);
+        if (reward > 0) Ledger.addBalance(c, uuid, reward);
         AuditLog.write(c, now, Ids.fmt(uuid), AuditLog.CHECKIN, reward, Ids.fmt(uuid),
                 "streak=" + streak);
         return new CheckinResult(reward, streak);
@@ -162,37 +162,29 @@ public final class DailyService {
     /** 签到命令入口。 */
     public CompletableFuture<Result<CheckinResult>> checkin(UUID uuid, long now) {
         long[] balance = new long[1];
-        return queue.submitTx(conn -> {
+        return queue.submitTx(() -> bumpBalanceCache(uuid, balance[0]), conn -> {
             CheckinResult res = checkinWithinTx(conn, uuid, now, rules.get(), zone.get());
             if (res == null) return Result.fail("daily.already-checked");
             balance[0] = Ledger.balanceOf(conn, uuid);
             return Result.success(res);
-        }).thenApply(r -> {
-            if (r.ok) bumpBalanceCache(uuid, balance[0]);
-            return r;
         });
     }
 
     /** 在线时长批量落库（每分钟调度；在线玩家列表由主线程传入）。 */
     public CompletableFuture<Result<Void>> onlineTick(List<UUID> online, int seconds, long now) {
         Map<UUID, Long> balances = new ConcurrentHashMap<>();
-        return queue.<Void>submitTx(conn -> {
+        return queue.submitTx(() -> balances.forEach(this::bumpBalanceCache), conn -> {
             onlineTickWithinTx(conn, online, seconds, now, rules.get(), zone.get());
             for (UUID u : online) {
                 if (cache.account(u) != null) balances.put(u, Ledger.balanceOf(conn, u));
             }
             return Result.success(null);
-        }).thenApply(r -> {
-            if (r.ok) {
-                balances.forEach(this::bumpBalanceCache);
-            }
-            return r;
         });
     }
 
     /** 当日签到/在线状态。 */
     public CompletableFuture<DailyView> viewOf(UUID uuid, long now) {
-        return queue.submit(conn -> {
+        return queue.submitTx(conn -> {
             String today = DayKey.of(now, zone.get());
             ensureDailyRow(conn, uuid, today);
             try (PreparedStatement ps = conn.prepareStatement(
@@ -206,8 +198,10 @@ public final class DailyService {
                             rs.getLong(3) != 0, rs.getInt(4), rs.getInt(5)));
                 }
             }
-        }).thenApply(r -> r.ok ? r.value
-                : new DailyView("", 0, false, 0, 0));
+        }).thenApply(r -> {
+            if (!r.ok) throw new IllegalStateException(r.code);
+            return r.value;
+        });
     }
 
     // ---------- 缓存补丁 ----------

@@ -1,9 +1,12 @@
 package dev.mcagora.special;
 
 import dev.mcagora.audit.AuditLog;
+import dev.mcagora.cache.DataCache;
+import dev.mcagora.cache.Views.AccountView;
 import dev.mcagora.db.Database;
 import dev.mcagora.db.WriteQueue;
 import dev.mcagora.economy.Ledger;
+import dev.mcagora.economy.Wallet;
 import dev.mcagora.market.DeliveryService;
 import dev.mcagora.util.Ids;
 import dev.mcagora.util.Money;
@@ -24,7 +27,7 @@ import java.util.function.Supplier;
  */
 public final class SpecialItemService {
 
-    private final Database db;
+    private final DataCache cache;
     private final WriteQueue queue;
     private final Supplier<SpecialCatalog> catalog;
     /** 物品字节由上层（主线程）编码后经此传入——为保持事务原子性，购买请求先带 bytes。 */
@@ -41,13 +44,75 @@ public final class SpecialItemService {
 
     public SpecialItemService(Database db, WriteQueue queue, Supplier<SpecialCatalog> catalog,
                               ItemEncoder encoder) {
-        this.db = db;
+        this(db, queue, catalog, encoder, null);
+    }
+
+    public SpecialItemService(Database db, WriteQueue queue, Supplier<SpecialCatalog> catalog,
+                              ItemEncoder encoder, DataCache cache) {
+        this.cache = cache;
         this.queue = queue;
         this.catalog = catalog;
         this.encoder = encoder;
     }
 
-    public record BuyResult(long costCents, int remaining) {}
+    public record BuyResult(long costCents, int remaining, String operationId, long pendingId) {}
+    private record Purchase(String itemId, int quantity, BuyResult result) {}
+
+    public static void install(Connection c) throws SQLException {
+        try (var s = c.createStatement()) {
+            s.execute("""
+                    CREATE TABLE special_receipts(
+                      owner TEXT NOT NULL REFERENCES players(uuid), op_id TEXT NOT NULL,
+                      item_id TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>0),
+                      cost_cents INTEGER NOT NULL CHECK(cost_cents>=0),
+                      remaining INTEGER NOT NULL CHECK(remaining>=0),
+                      pending_id INTEGER NOT NULL UNIQUE CHECK(pending_id>0), created_at INTEGER NOT NULL,
+                      PRIMARY KEY(owner,op_id)
+                    ) STRICT
+                    """);
+        }
+    }
+
+    public CompletableFuture<Result<BuyResult>> receipt(UUID owner, String operationId) {
+        return queue.submit(c -> {
+            var found = lookup(c, owner, operationId);
+            return found == null ? Result.fail("market.receipt-missing") : Result.success(found.result());
+        });
+    }
+
+    private static Purchase lookup(Connection c, UUID owner, String op) throws SQLException {
+        try (var ps = c.prepareStatement("""
+                SELECT item_id,quantity,cost_cents,remaining,pending_id FROM special_receipts
+                WHERE owner=? AND op_id=?
+                """)) {
+            ps.setString(1, Ids.fmt(owner));
+            ps.setString(2, op);
+            try (var rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                return new Purchase(rs.getString(1), rs.getInt(2),
+                        new BuyResult(rs.getLong(3), rs.getInt(4), op, rs.getLong(5)));
+            }
+        }
+    }
+
+    private static BuyResult recordReceipt(Connection c, UUID owner, String itemId, int qty,
+                                            BuyResult result, long now) throws SQLException {
+        try (var ps = c.prepareStatement("""
+                INSERT INTO special_receipts(owner,op_id,item_id,quantity,cost_cents,remaining,pending_id,created_at)
+                VALUES (?,?,?,?,?,?,?,?)
+                """)) {
+            ps.setString(1, Ids.fmt(owner));
+            ps.setString(2, result.operationId());
+            ps.setString(3, itemId);
+            ps.setInt(4, qty);
+            ps.setLong(5, result.costCents());
+            ps.setInt(6, result.remaining());
+            ps.setLong(7, result.pendingId());
+            ps.setLong(8, now);
+            if (ps.executeUpdate() != 1) throw new SQLException("未写入特殊物品凭证");
+        }
+        return result;
+    }
 
     /**
      * 购买（商店"特殊物品"分类 / 网页商店）。调用方保证在主线程（物品编码约束）；
@@ -55,9 +120,10 @@ public final class SpecialItemService {
      */
     public CompletableFuture<Result<BuyResult>> buy(UUID buyer, String itemId, int qty, long now) {
         SpecialCatalog.Entry entry = catalog.get().entry(itemId);
-        if (entry == null || qty < 1) {
+        if (entry == null) {
             return CompletableFuture.completedFuture(Result.fail("special.unknown-item", itemId));
         }
+        if (qty < 1 || qty > 512) return CompletableFuture.completedFuture(Result.fail("market.invalid-input"));
         byte[] bytes = encoder.encode(entry);
         return buyEncoded(buyer, itemId, qty, bytes, encoder.itemName(entry), now);
     }
@@ -65,27 +131,58 @@ public final class SpecialItemService {
     /** 预编码购买（网页路径：主线程编码后由 HTTP 线程调用）。 */
     public CompletableFuture<Result<BuyResult>> buyEncoded(UUID buyer, String itemId, int qty,
                                                            byte[] bytes, String name, long now) {
-        SpecialCatalog.Entry entry = catalog.get().entry(itemId);
-        if (entry == null || qty < 1) {
-            return CompletableFuture.completedFuture(Result.fail("special.unknown-item", itemId));
+        return buyEncoded(buyer, itemId, qty, bytes, name, now, UUID.randomUUID().toString());
+    }
+
+    /** 相同买家、操作号、商品及数量重放原凭证，不重复占库存、扣款或发货。 */
+    public CompletableFuture<Result<BuyResult>> buyEncoded(UUID buyer, String itemId, int qty,
+                                                           byte[] bytes, String name, long now, String operationId) {
+        if (operationId == null || operationId.isBlank() || operationId.length() > 128
+                || operationId.chars().anyMatch(Character::isISOControl) || qty < 1 || qty > 512) {
+            return CompletableFuture.completedFuture(Result.fail("market.invalid-input"));
         }
-        long cost = entry.priceCents() * qty;
-        return queue.submitTx(conn -> {
+        SpecialCatalog.Entry entry = catalog.get().entry(itemId);
+        byte[] template = bytes == null ? null : bytes.clone();
+        AccountView[] patch = new AccountView[1];
+        return queue.submitTx(() -> {
+            if (patch[0] != null) cache.putAccount(patch[0]);
+        }, conn -> {
+            Purchase previous = lookup(conn, buyer, operationId);
+            if (previous != null) {
+                if (!previous.itemId().equals(itemId) || previous.quantity() != qty || previous.result().costCents() == 0) {
+                    return Result.fail("market.operation-conflict");
+                }
+                return Result.success(previous.result());
+            }
+            if (entry == null || !entry.equals(catalog.get().entry(itemId))) {
+                return Result.fail("special.unknown-item", itemId);
+            }
+            if (entry.priceCents() <= 0 || entry.priceCents() > Long.MAX_VALUE / qty
+                    || template == null || template.length == 0 || name == null) {
+                return Result.fail("market.invalid-input");
+            }
+            long cost = entry.priceCents() * qty;
             if (!Ledger.accountExists(conn, buyer)) {
                 return Result.fail("market.no-account");
             }
+            String walletOp = "special:" + operationId;
+            if (Wallet.receipt(conn, buyer, walletOp) != null) return Result.fail("market.operation-conflict");
             int remaining = consumeStock(conn, entry, qty, now, "buy:" + Ids.fmt(buyer));
             if (remaining < 0) {
                 return Result.fail("special.sold-out", entry.id());
             }
-            if (!Ledger.tryWithdraw(conn, buyer, cost)) {
-                return Result.fail("market.insufficient", Money.format(cost));
+            var debit = Wallet.debit(conn, buyer, walletOp, cost, AuditLog.SPECIAL_BUY, now);
+            if (!debit.ok) {
+                return "wallet.insufficient".equals(debit.code) ? Result.fail("market.insufficient", Money.format(cost))
+                        : Result.fail(debit.code, debit.args);
             }
-            DeliveryService.enqueue(conn, buyer, bytes, name, qty,
+            long pendingId = DeliveryService.enqueue(conn, buyer, template, name, qty,
                     DeliveryService.REASON_SHOP + "/SPECIAL", now);
             AuditLog.write(conn, now, Ids.fmt(buyer), AuditLog.SPECIAL_BUY, cost,
-                    entry.id(), "qty=" + qty + " remaining=" + remaining);
-            return Result.success(new BuyResult(cost, remaining));
+                    entry.id(), "qty=" + qty + " remaining=" + remaining + " op=" + operationId + " pending=" + pendingId);
+            if (cache != null) patch[0] = Ledger.snapshot(conn, buyer);
+            return Result.success(recordReceipt(conn, buyer, itemId, qty,
+                    new BuyResult(cost, remaining, operationId, pendingId), now));
         });
     }
 
@@ -93,12 +190,18 @@ public final class SpecialItemService {
     public CompletableFuture<Result<BuyResult>> giveAdmin(UUID target, String itemId, int qty,
                                                           String actor, long now) {
         SpecialCatalog.Entry entry = catalog.get().entry(itemId);
-        if (entry == null || qty < 1) {
+        if (entry == null) {
             return CompletableFuture.completedFuture(Result.fail("special.unknown-item", itemId));
         }
+        if (qty < 1 || qty > 512) return CompletableFuture.completedFuture(Result.fail("market.invalid-input"));
         byte[] bytes = encoder.encode(entry);
         String name = encoder.itemName(entry);
+        if (bytes == null || bytes.length == 0 || name == null) {
+            return CompletableFuture.completedFuture(Result.fail("market.invalid-input"));
+        }
+        String operationId = UUID.randomUUID().toString();
         return queue.submitTx(conn -> {
+            if (!entry.equals(catalog.get().entry(itemId))) return Result.fail("special.unknown-item", itemId);
             if (!Ledger.accountExists(conn, target)) {
                 return Result.fail("guild.target-unknown");
             }
@@ -106,12 +209,13 @@ public final class SpecialItemService {
             if (remaining < 0) {
                 return Result.fail("special.sold-out", entry.id());
             }
-            DeliveryService.enqueue(conn, target, bytes, name, qty,
+            long pendingId = DeliveryService.enqueue(conn, target, bytes, name, qty,
                     DeliveryService.REASON_SHOP + "/SPECIAL_GIVE", now);
             AuditLog.write(conn, now, actor, AuditLog.SPECIAL_GIVE, null,
                     entry.id(), "to=" + Ids.fmt(target) + " qty=" + qty
-                            + " remaining=" + remaining);
-            return Result.success(new BuyResult(0, remaining));
+                            + " remaining=" + remaining + " op=" + operationId + " pending=" + pendingId);
+            return Result.success(recordReceipt(conn, target, itemId, qty,
+                    new BuyResult(0, remaining, operationId, pendingId), now));
         });
     }
 
@@ -164,6 +268,9 @@ public final class SpecialItemService {
                     return Result.success(entry.limited() - sold);
                 }
             }
-        }).thenApply(r -> r.ok ? r.value : 0);
+        }).thenApply(r -> {
+            if (!r.ok) throw new IllegalStateException("限量库存读取失败: " + r.code);
+            return r.value;
+        });
     }
 }

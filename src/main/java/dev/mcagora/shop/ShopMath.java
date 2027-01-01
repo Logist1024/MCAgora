@@ -20,7 +20,7 @@ public final class ShopMath {
 
     /** 整单金额：单价 × 数量。 */
     public static long totalCents(long unitCents, int quantity) {
-        return unitCents * quantity;
+        return Math.multiplyExact(unitCents, quantity);
     }
 
     private ShopMath() {}

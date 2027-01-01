@@ -61,9 +61,10 @@ class WebWriteAuditTest {
 
         JsonObject shop = new JsonObject();
         shop.addProperty("item", "dragon-egg-replica");
-        shop.addProperty("qty", "9999");
-        assertTrue(WebWriteAudit.detail("/api/shop/buy", shop).contains("qty=512"),
-                "审计应记录与 /api/shop/buy 相同的 512 上限夹取后的数量");
+        shop.addProperty("qty", "512");
+        shop.addProperty("operationId", "test-id");
+        assertTrue(WebWriteAudit.detail("/api/shop/buy", shop).contains("qty=512 op=test-id"),
+                "审计与成功成交的数量和操作号应一致，越界输入不再夹取成交");
     }
 
     @Test

@@ -8,5 +8,7 @@ dependency-reduced-pom.xml
 *.db-shm
 tools/web-preview/*.png
 tools/web-preview/*.log
+web/node_modules/
+web/dist/
 .idea/
 *.iml

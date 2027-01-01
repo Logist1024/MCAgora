@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -68,6 +69,54 @@ class LandSettlementTest {
 
     private java.util.List<String> noticeKinds(SettlementReport r) {
         return r.notices().stream().map(n -> n.kind() + n.day()).toList();
+    }
+
+    @Test
+    void failedLoadOrReconciliationIsVisibleAndKeepsGoodCache() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            Setup s = setup(env, 10_000);
+            var before = env.land.lease(s.plot());
+            assertTrue(env.queue.joinNow(c -> {
+                try (var stmt = c.createStatement()) {
+                    stmt.execute("ALTER TABLE land_leases RENAME TO unavailable_leases");
+                }
+                return dev.mcagora.util.Result.success(null);
+            }).ok);
+            assertThrows(IllegalStateException.class, env.land::loadCacheNow);
+            assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> env.land.reconcileOnBoot(RENT_TIME).get(5, TimeUnit.SECONDS));
+            assertEquals(before, env.land.lease(s.plot()));
+            assertEquals(java.util.List.of(before), env.land.leasesOfGuild(s.guildId()));
+        }
+    }
+
+    @Test
+    void rollbackCannotPublishPatchesOnNextCommit() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            Setup first = setup(env, 10_000);
+            Setup second = setup2(env, 10_000);
+            assertTrue(first.plot() < second.plot()); // settleAll 按 plot_id 逐条收集补丁
+            var before = env.land.lease(first.plot());
+            assertTrue(env.queue.joinNow(c -> {
+                try (var s = c.createStatement()) {
+                    s.execute("""
+                            CREATE TEMP TRIGGER reject_second BEFORE UPDATE ON land_leases
+                            WHEN NEW.plot_id=%d
+                            BEGIN SELECT RAISE(ABORT, 'M1: reject second plot'); END
+                            """.formatted(second.plot()));
+                }
+                return dev.mcagora.util.Result.success(null);
+            }).ok);
+            var failed = env.land.settleAll(TestEnv.millis("2026-12-11T00:05"));
+            failed.handle((report, error) -> null).get(5, TimeUnit.SECONDS);
+            assertEquals(0, auditCount(env, AuditLog.LAND_RENEW_AUTO, "guild:"));
+            assertEquals(before, env.land.lease(first.plot()));
+            assertTrue(env.land.markLoginNotice(first.guildId(), TestEnv.uuid(1), RENT_TIME)
+                    .get(5, TimeUnit.SECONDS));
+            assertEquals(before, env.land.lease(first.plot()), "不能发布上一笔回滚的租约补丁");
+            assertEquals(7000, fund(env, first.guildId()));
+            assertTrue(failed.isCompletedExceptionally(), "日结失败不应报告空成功");
+        }
     }
 
     @Test
@@ -211,6 +260,19 @@ class LandSettlementTest {
             assertTrue(r2.releasedPlots().isEmpty());
             assertEquals(94_500, fund(env, s.guildId()));
             assertEquals("2026-12-15", env.land.lease(s.plot()).paidUntilDay());
+        }
+    }
+
+    @Test
+    void catchUpChargesFirstDaysEvenWhenLeaseExpiresInSameBatch() throws Exception {
+        try (TestEnv env = TestEnv.create()) {
+            Setup s = setup(env, RENT6 + 500);
+            var report = settle(env, "2026-12-16", "00:05");
+            assertTrue(report.releasedPlots().contains(s.plot()));
+            assertEquals(1, auditCount(env, AuditLog.LAND_RENEW_AUTO, "guild:"));
+            assertEquals(0, fund(env, s.guildId()));
+            env.guilds.loadCacheNow();
+            assertEquals(0, fund(env, s.guildId()));
         }
     }
 

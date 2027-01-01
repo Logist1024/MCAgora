@@ -18,7 +18,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,17 +56,57 @@ public final class GuildService {
                                int memberCount, long fundCents, int officerFeePermille,
                                int memberFeePermille, long createdAt, List<String> memberNames) {}
 
+    /** 每个队列任务独享补丁：事务内只收集快照，回滚后不复用，提交回调不再访问数据库。 */
+    private final class CachePatch implements Runnable {
+        private final List<Runnable> changes = new ArrayList<>();
+
+        void guild(GuildSnapshot snapshot) {
+            changes.add(() -> cache.putGuild(snapshot));
+        }
+
+        void account(AccountView account) {
+            changes.add(() -> cache.putAccount(account));
+        }
+
+        void invites(UUID player, List<InviteView> invites) {
+            changes.add(() -> cache.setInvites(player, invites));
+        }
+
+        void cooldown(UUID player, long time) {
+            changes.add(() -> cache.putKickCooldown(player, time));
+        }
+
+        @Override public void run() {
+            changes.forEach(Runnable::run);
+        }
+    }
+
+    @FunctionalInterface
+    private interface GuildJob<T> {
+        Result<T> run(Connection conn, CachePatch patch) throws SQLException;
+    }
+
+    private <T> CompletableFuture<Result<T>> update(GuildJob<T> job) {
+        CachePatch patch = new CachePatch();
+        return queue.submitTx(patch, conn -> job.run(conn, patch));
+    }
+
     // ---------- 启动全量加载 ----------
 
     /** 启动阶段（命令开放前）同步加载全部缓存。 */
     public void loadCacheNow() throws Exception {
-        queue.joinNow(conn -> {
-            cache.clear();
+        loadCacheNow(System.currentTimeMillis());
+    }
+
+    public void loadCacheNow(long now) throws Exception {
+        var result = queue.joinNow(conn -> {
+            CachePatch patch = new CachePatch();
+            patch.changes.add(cache::clear);
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT uuid, name, balance_cents, last_seen FROM players");
                  ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    cache.putAccount(new AccountView(Ids.parse(rs.getString(1)), rs.getString(2),
+                    patch.account(new AccountView(Ids.parse(rs.getString(1)), rs.getString(2),
                             rs.getLong(3), rs.getLong(4)));
                 }
             }
@@ -78,23 +117,25 @@ public final class GuildService {
             }
             for (int id : guildIds) {
                 GuildSnapshot s = loadSnapshot(conn, id);
-                if (s != null) cache.putGuild(s);
+                if (s != null) patch.guild(s);
             }
             try (PreparedStatement ps = conn.prepareStatement("SELECT uuid, kicked_at FROM kick_cooldowns");
                  ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) cache.putKickCooldown(Ids.parse(rs.getString(1)), rs.getLong(2));
+                while (rs.next()) patch.cooldown(Ids.parse(rs.getString(1)), rs.getLong(2));
             }
             List<UUID> invitees = new ArrayList<>();
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT DISTINCT invitee_uuid FROM guild_invites WHERE status='PENDING' AND expires_at > ?")) {
-                ps.setLong(1, System.currentTimeMillis());
+                ps.setLong(1, now);
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) invitees.add(Ids.parse(rs.getString(1)));
                 }
             }
-            for (UUID u : invitees) cache.setInvites(u, loadInvites(conn, u, System.currentTimeMillis()));
+            for (UUID u : invitees) patch.invites(u, loadInvites(conn, u, now));
+            patch.run();
             return Result.success(null);
         });
+        if (!result.ok) throw new IllegalStateException("公会缓存加载失败: " + result.code);
     }
 
     // ---------- 公会创建（仅管理员，§3.2/§3.10） ----------
@@ -104,7 +145,7 @@ public final class GuildService {
         GuildRules r = rules.get();
         int officerFee = feePermille(r.defaultOfficerFee());
         int memberFee = feePermille(r.defaultMemberFee());
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             if (!Ledger.accountExists(conn, leaderUuid)) return Result.fail("guild.target-unknown");
             if (guildExistsByNameOrTag(conn, name, tag)) return Result.fail("guild.name-taken");
             // 老版本解散的公会没改占位名、还占着唯一键：先让它让位（D-032）
@@ -136,7 +177,7 @@ public final class GuildService {
             AuditLog.write(conn, now, actor, AuditLog.GUILD_CREATE, null,
                     name, "tag=" + tag + " leader=" + leaderName);
             GuildSnapshot snap = loadSnapshot(conn, (int) newId);
-            cache.putGuild(snap);
+            patch.guild(snap);
             return Result.success(new GuildSummary(snap.id(), snap.name(), snap.tag(), leaderUuid,
                     leaderName, 1, 0L, snap.officerFeePermille(), snap.memberFeePermille(),
                     snap.createdAt(), List.of(leaderName)));
@@ -153,9 +194,12 @@ public final class GuildService {
 
     public CompletableFuture<Result<DissolveResult>> dissolve(int guildId, String actor,
                                                               boolean byAdmin, long now) {
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
+            if (!byAdmin && (!isUuid(actor) || !snap.isLeader(Ids.parse(actor)))) {
+                return Result.fail("guild.dissolve-no-perm");
+            }
 
             String leaderName = Ledger.nameOf(conn, snap.leaderUuid());
             long fund = snap.fundCents();
@@ -163,20 +207,13 @@ public final class GuildService {
                 Ledger.addBalance(conn, snap.leaderUuid(), fund);
                 AuditLog.write(conn, now, actor, AuditLog.GUILD_DISSOLVE_REFUND, fund,
                         Ids.fmt(snap.leaderUuid()), "guild=" + snap.name());
-                // 缓存同步：会长的余额变化也要回填（§3.7 退还）
-                AccountView acc = cache.account(snap.leaderUuid());
-                long leaderBalance = Ledger.balanceOf(conn, snap.leaderUuid());
-                if (acc != null) {
-                    cache.putAccount(new AccountView(snap.leaderUuid(), acc.name(),
-                            leaderBalance, acc.lastSeen()));
-                }
+                patch.account(loadAccount(conn, snap.leaderUuid()));
             }
-            List<UUID> memberIds = new ArrayList<>(snap.members().keySet());
             // 资金池已全额退还会长，行上一并清零（已解散公会不留账面余额，D-032）
             try (PreparedStatement ps = conn.prepareStatement(
                     "UPDATE guilds SET dissolved=1, fund_cents=0 WHERE id=?")) {
                 ps.setInt(1, guildId);
-                ps.executeUpdate();
+                if (ps.executeUpdate() != 1) throw new SQLException("公会解散未生效");
             }
             // 解散即释放名字/标签（D-032）：这一行改用占位名，原名和标签留给新公会
             renameToTombstone(conn, guildId, snap.name(), snap.tag());
@@ -184,6 +221,14 @@ public final class GuildService {
                     "DELETE FROM guild_members WHERE guild_id=?")) {
                 ps.setInt(1, guildId);
                 ps.executeUpdate();
+            }
+            List<UUID> invitees = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT DISTINCT invitee_uuid FROM guild_invites WHERE guild_id=? AND status='PENDING'")) {
+                ps.setInt(1, guildId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) invitees.add(Ids.parse(rs.getString(1)));
+                }
             }
             try (PreparedStatement ps = conn.prepareStatement(
                     "UPDATE guild_invites SET status='REVOKED' WHERE guild_id=? AND status='PENDING'")) {
@@ -193,8 +238,8 @@ public final class GuildService {
             AuditLog.write(conn, now, actor, byAdmin ? AuditLog.GADMIN_DISSOLVE : AuditLog.GUILD_DISSOLVE,
                     fund, snap.name(), "leader=" + leaderName + " refunded=" + fund);
 
-            cache.removeGuild(guildId);
-            for (UUID u : memberIds) cache.setInvites(u, loadInvites(conn, u, System.currentTimeMillis()));
+            patch.changes.add(() -> cache.removeGuild(guildId));
+            for (UUID u : invitees) patch.invites(u, loadInvites(conn, u, now));
             return Result.success(new DissolveResult(snap.name(), snap.leaderUuid(), leaderName, fund));
         });
     }
@@ -203,7 +248,7 @@ public final class GuildService {
 
     public CompletableFuture<Result<String>> transfer(int guildId, String actor, UUID newLeaderUuid,
                                                       boolean byAdmin, String auditAction, long now) {
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
             if (!byAdmin && !isUuid(actor) ) {
@@ -237,7 +282,7 @@ public final class GuildService {
             String newLeaderName = Ledger.nameOf(conn, newLeaderUuid);
             AuditLog.write(conn, now, actor, auditAction, null, snap.name(),
                     "new_leader=" + newLeaderName);
-            cache.putGuild(loadSnapshot(conn, guildId));
+            patch.guild(loadSnapshot(conn, guildId));
             return Result.success(newLeaderName);
         });
     }
@@ -251,26 +296,40 @@ public final class GuildService {
         }
     }
 
-    /** 会长连续 N 天未上线自动移交（§3.5）：在事务内按"职位最高+最近在线"选继任。 */
+    /** 仅在活跃成员中择人；所有人均失联时原会长不变。 */
     public CompletableFuture<List<TransferNotice>> autoTransferDue(long now, long offlineMillis) {
-        return queue.submitTx(conn -> {
+        if (offlineMillis <= 0 || now < offlineMillis) return CompletableFuture.completedFuture(List.of());
+        long cutoff = now - offlineMillis;
+        return update((conn, patch) -> {
             List<TransferNotice> notices = new ArrayList<>();
-            for (GuildSnapshot snap : List.copyOf(cache.allGuilds())) {
-                long leaderSeen = lastSeenOf(conn, snap.leaderUuid());
-                if (leaderSeen < 0 || leaderSeen > now - offlineMillis) continue;
-
-                UUID successor = pickSuccessor(conn, snap);
-                if (successor == null) continue; // 只有会长一人，无从移交
+            List<Integer> due = new ArrayList<>();
+            try (var ps = conn.prepareStatement("""
+                    SELECT g.id FROM guilds g JOIN players p ON p.uuid=g.leader_uuid
+                    WHERE g.dissolved=0 AND p.last_seen BETWEEN 0 AND ?
+                    """)) {
+                ps.setLong(1, cutoff);
+                try (var rs = ps.executeQuery()) {
+                    while (rs.next()) due.add(rs.getInt(1));
+                }
+            }
+            for (int id : due) {
+                GuildSnapshot snap = loadSnapshot(conn, id);
+                if (snap == null || snap.roleOf(snap.leaderUuid()) != Role.LEADER) continue;
+                UUID successor = pickSuccessor(conn, id, cutoff, now);
+                if (successor == null) continue;
 
                 UUID oldLeader = snap.leaderUuid();
                 transferWithinTx(conn, snap.id(), oldLeader, successor, now,
                         AuditLog.LEADER_AUTOTRANSFER, "server");
-                cache.putGuild(loadSnapshot(conn, snap.id()));
+                patch.guild(loadSnapshot(conn, snap.id()));
                 notices.add(new TransferNotice(snap.id(), snap.name(), oldLeader,
                         Ledger.nameOf(conn, successor)));
             }
             return Result.success(notices);
-        }).thenApply(r -> r.ok ? r.value : List.<TransferNotice>of());
+        }).thenApply(r -> {
+            if (!r.ok) throw new IllegalStateException("会长离线检查失败: " + r.code);
+            return r.value;
+        });
     }
 
     private void transferWithinTx(Connection conn, int guildId, UUID oldLeader, UUID newLeader,
@@ -297,45 +356,26 @@ public final class GuildService {
                 "old=" + oldLeader + " new=" + newLeader);
     }
 
-    private long lastSeenOf(Connection conn, UUID uuid) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT last_seen FROM players WHERE uuid=?")) {
-            ps.setString(1, Ids.fmt(uuid));
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getLong(1) : -1L;
+    private UUID pickSuccessor(Connection conn, int guildId, long cutoff, long now) throws SQLException {
+        try (var ps = conn.prepareStatement("""
+                SELECT m.uuid FROM guild_members m JOIN players p ON p.uuid=m.uuid
+                WHERE m.guild_id=? AND m.role IN ('OFFICER','MEMBER') AND p.last_seen>? AND p.last_seen<=?
+                ORDER BY (m.role='OFFICER') DESC, p.last_seen DESC, m.uuid LIMIT 1
+                """)) {
+            ps.setInt(1, guildId);
+            ps.setLong(2, cutoff);
+            ps.setLong(3, now);
+            try (var rs = ps.executeQuery()) {
+                return rs.next() ? Ids.parse(rs.getString(1)) : null;
             }
         }
-    }
-
-    /** 继任者：职位最高优先，其次最近在线（§3.5）。 */
-    private UUID pickSuccessor(Connection conn, GuildSnapshot snap) throws SQLException {
-        MemberView best = null;
-        long bestSeen = Long.MIN_VALUE;
-        for (MemberView m : snap.members().values()) {
-            if (m.uuid().equals(snap.leaderUuid())) continue;
-            long seen = lastSeenOf(conn, m.uuid());
-            if (seen < 0) seen = 0;
-            boolean better;
-            if (best == null) {
-                better = true;
-            } else if (m.role().rank() != best.role().rank()) {
-                better = m.role().rank() > best.role().rank();
-            } else {
-                better = seen > bestSeen;
-            }
-            if (better) {
-                best = m;
-                bestSeen = seen;
-            }
-        }
-        return best == null ? null : best.uuid();
     }
 
     // ---------- 升职 / 降职（仅会长，§3.4） ----------
 
     public CompletableFuture<Result<String>> promote(int guildId, UUID actor, UUID target, long now) {
         GuildRules r = rules.get();
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
             if (!snap.isLeader(actor)) return Result.fail("guild.promote-no-perm");
@@ -349,13 +389,13 @@ public final class GuildService {
             String name = Ledger.nameOf(conn, target);
             AuditLog.write(conn, now, Ids.fmt(actor), AuditLog.GUILD_PROMOTE, null,
                     Ids.fmt(target), "to=OFFICER");
-            cache.putGuild(loadSnapshot(conn, guildId));
+            patch.guild(loadSnapshot(conn, guildId));
             return Result.success(name);
         });
     }
 
     public CompletableFuture<Result<String>> demote(int guildId, UUID actor, UUID target, long now) {
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
             if (!snap.isLeader(actor)) return Result.fail("guild.demote-no-perm");
@@ -366,7 +406,7 @@ public final class GuildService {
             String name = Ledger.nameOf(conn, target);
             AuditLog.write(conn, now, Ids.fmt(actor), AuditLog.GUILD_DEMOTE, null,
                     Ids.fmt(target), "to=MEMBER");
-            cache.putGuild(loadSnapshot(conn, guildId));
+            patch.guild(loadSnapshot(conn, guildId));
             return Result.success(name);
         });
     }
@@ -385,7 +425,7 @@ public final class GuildService {
 
     public CompletableFuture<Result<InviteResult>> invite(int guildId, UUID inviter, UUID target, long now) {
         GuildRules r = rules.get();
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
             Role inviterRole = snap.roleOf(inviter);
@@ -426,7 +466,7 @@ public final class GuildService {
             }
             AuditLog.write(conn, now, Ids.fmt(inviter), AuditLog.GUILD_INVITE, null,
                     Ids.fmt(target), "guild=" + snap.name());
-            cache.setInvites(target, loadInvites(conn, target, now));
+            patch.invites(target, loadInvites(conn, target, now));
             return Result.success(new InviteResult(snap.name(), snap.tag(), minutes));
         });
     }
@@ -434,7 +474,7 @@ public final class GuildService {
     /** 接受邀请；preferredGuildId 为 null 且仅有 1 份有效邀请时直接接受。 */
     public CompletableFuture<Result<AcceptResult>> accept(UUID invitee, Integer preferredGuildId, long now) {
         GuildRules r = rules.get();
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             List<InviteView> valid = loadInvites(conn, invitee, now);
             if (valid.isEmpty()) {
                 return hasAnyInvite(conn, invitee) ? Result.fail("guild.invite-expired")
@@ -467,14 +507,14 @@ public final class GuildService {
             AuditLog.write(conn, now, Ids.fmt(invitee), AuditLog.GUILD_INVITE_ACCEPT, null,
                     Ids.fmt(invitee), "guild=" + pick.guildName());
             GuildSnapshot fresh = loadSnapshot(conn, pick.guildId());
-            cache.putGuild(fresh);
-            cache.setInvites(invitee, loadInvites(conn, invitee, now));
+            patch.guild(fresh);
+            patch.invites(invitee, loadInvites(conn, invitee, now));
             return Result.success(new AcceptResult(fresh.name(), fresh.memberCount()));
         });
     }
 
     public CompletableFuture<Result<String>> decline(UUID invitee, Integer preferredGuildId, long now) {
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             List<InviteView> valid = loadInvites(conn, invitee, now);
             if (valid.isEmpty()) {
                 return Result.fail(hasAnyInvite(conn, invitee)
@@ -491,7 +531,7 @@ public final class GuildService {
             markInvite(conn, pick.inviteId(), "DECLINED");
             AuditLog.write(conn, now, Ids.fmt(invitee), AuditLog.GUILD_INVITE_DECLINE, null,
                     Ids.fmt(invitee), "guild=" + pick.guildName());
-            cache.setInvites(invitee, loadInvites(conn, invitee, now));
+            patch.invites(invitee, loadInvites(conn, invitee, now));
             return Result.success(pick.guildName());
         });
     }
@@ -500,7 +540,7 @@ public final class GuildService {
 
     public CompletableFuture<Result<String>> kick(int guildId, UUID actor, UUID target, long now) {
         GuildRules r = rules.get();
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
             Role actorRole = snap.roleOf(actor);
@@ -527,12 +567,12 @@ public final class GuildService {
                     ps.setLong(2, now);
                     ps.executeUpdate();
                 }
-                cache.putKickCooldown(target, now);
+                patch.cooldown(target, now);
             }
             String name = Ledger.nameOf(conn, target);
             AuditLog.write(conn, now, Ids.fmt(actor), AuditLog.GUILD_KICK, null,
                     Ids.fmt(target), "guild=" + snap.name());
-            cache.putGuild(loadSnapshot(conn, guildId));
+            patch.guild(loadSnapshot(conn, guildId));
             return Result.success(name);
         });
     }
@@ -540,7 +580,7 @@ public final class GuildService {
     // ---------- 退会（会长需先转让，§3.3） ----------
 
     public CompletableFuture<Result<String>> leave(int guildId, UUID member, long now) {
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
             if (snap.isLeader(member)) return Result.fail("guild.leave-leader");
@@ -553,7 +593,7 @@ public final class GuildService {
             }
             String name = Ledger.nameOf(conn, member);
             AuditLog.write(conn, now, Ids.fmt(member), AuditLog.GUILD_LEAVE, null, snap.name(), null);
-            cache.putGuild(loadSnapshot(conn, guildId));
+            patch.guild(loadSnapshot(conn, guildId));
             return Result.success(name);
         });
     }
@@ -567,7 +607,7 @@ public final class GuildService {
         if (permille < 0 || permille > 50) {
             return CompletableFuture.completedFuture(Result.fail("guild.fee-invalid"));
         }
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
             if (!snap.isLeader(actor)) return Result.fail("guild.fee-no-perm");
@@ -580,7 +620,7 @@ public final class GuildService {
             }
             AuditLog.write(conn, now, Ids.fmt(actor), AuditLog.GUILD_FEE_SET, null, snap.name(),
                     (officer ? "officer" : "member") + "=" + permille);
-            cache.putGuild(loadSnapshot(conn, guildId));
+            patch.guild(loadSnapshot(conn, guildId));
             return Result.success(permille);
         });
     }
@@ -588,10 +628,12 @@ public final class GuildService {
     // ---------- 资金池存入/捐献（全员；存入即属公会、不可提取，§3.7） ----------
 
     public CompletableFuture<Result<DonateResult>> donate(int guildId, UUID donor, long cents, long now) {
-        return queue.submitTx(conn -> {
+        return update((conn, patch) -> {
             GuildSnapshot snap = loadSnapshot(conn, guildId);
             if (snap == null) return Result.fail("guild.guild-not-found");
             if (!Ledger.accountExists(conn, donor)) return Result.fail("guild.target-unknown");
+            if (snap.member(donor) == null) return Result.fail("guild.not-in");
+            if (cents <= 0 || cents > Long.MAX_VALUE - snap.fundCents()) return Result.fail("guild.deposit-invalid");
             if (!Ledger.tryWithdraw(conn, donor, cents)) {
                 return Result.fail("guild.deposit-insufficient", Money.format(Ledger.balanceOf(conn, donor)));
             }
@@ -599,16 +641,15 @@ public final class GuildService {
                     "UPDATE guilds SET fund_cents = fund_cents + ? WHERE id=?")) {
                 ps.setLong(1, cents);
                 ps.setInt(2, guildId);
-                ps.executeUpdate();
+                if (ps.executeUpdate() != 1) throw new SQLException("公会捐款未入账");
             }
             AuditLog.write(conn, now, Ids.fmt(donor), AuditLog.FUND_DONATE, cents,
                     snap.name(), "type=deposit");
             GuildSnapshot fresh = loadSnapshot(conn, guildId);
-            cache.putGuild(fresh);
-            AccountView acc = cache.account(donor);
-            long balance = Ledger.balanceOf(conn, donor);
-            if (acc != null) cache.putAccount(new AccountView(donor, acc.name(), balance, acc.lastSeen()));
-            return Result.success(new DonateResult(fresh.fundCents(), balance));
+            patch.guild(fresh);
+            AccountView account = loadAccount(conn, donor);
+            patch.account(account);
+            return Result.success(new DonateResult(fresh.fundCents(), account.balanceCents()));
         });
     }
 
@@ -649,10 +690,11 @@ public final class GuildService {
             return;
         }
         try (PreparedStatement ps = conn.prepareStatement(
-                "UPDATE guilds SET fund_cents = fund_cents + ? WHERE id=? AND dissolved=0")) {
+                "UPDATE guilds SET fund_cents = fund_cents + ? WHERE id=? AND dissolved=0 AND fund_cents <= ?")) {
             ps.setLong(1, cents);
             ps.setInt(2, guildId);
-            ps.executeUpdate();
+            ps.setLong(3, Long.MAX_VALUE - cents);
+            if (ps.executeUpdate() != 1) throw new SQLException("公会不存在或资金池余额超限");
         }
         AuditLog.write(conn, now, actor, action, cents, "guild:" + guildId, detail);
     }
@@ -673,6 +715,16 @@ public final class GuildService {
     }
 
     // ---------- 私有：行级工具 ----------
+
+    private static AccountView loadAccount(Connection conn, UUID player) throws SQLException {
+        try (var ps = conn.prepareStatement("SELECT name, balance_cents, last_seen FROM players WHERE uuid=?")) {
+            ps.setString(1, Ids.fmt(player));
+            try (var rs = ps.executeQuery()) {
+                if (!rs.next()) throw new SQLException("公会成员账户不存在");
+                return new AccountView(player, rs.getString(1), rs.getLong(2), rs.getLong(3));
+            }
+        }
+    }
 
     private static long lastInsertRowId(Connection conn) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("SELECT last_insert_rowid()");

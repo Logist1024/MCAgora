@@ -152,6 +152,25 @@ class WebE2eTest {
     }
 
     @Test
+    void playerHubShipsOnlyTheSameOriginBuild() throws Exception {
+        try (TestEnv env = TestEnv.create(); Started server = start(env)) {
+            var client = HttpClient.newHttpClient();
+            assertTrue(get(client, server.base() + "/", null).body().contains("/hub/index.html"));
+            var html = get(client, server.base() + "/hub/index.html", null);
+            assertEquals(200, html.statusCode());
+            assertTrue(html.body().contains("./hub.js") && html.body().contains("./hub.css"));
+            assertTrue(html.headers().firstValue("Content-Security-Policy").orElseThrow().contains("script-src 'self'"));
+            var js = get(client, server.base() + "/hub/hub.js", null);
+            assertTrue(js.headers().firstValue("Content-Type").orElseThrow().startsWith("application/javascript"));
+            assertTrue(js.body().contains("/api/summary") && js.body().contains("/api/daily"));
+            assertTrue(!js.body().contains("松露小筑") && !js.body().contains("/api/login"));
+            assertEquals(200, get(client, server.base() + "/hub/hub.css", null).statusCode());
+            assertEquals(404, get(client, server.base() + "/hub/sample.html", null).statusCode());
+            assertEquals(401, get(client, server.base() + "/api/summary", null).statusCode());
+        }
+    }
+
+    @Test
     void fullHttpFlowLoginReadWriteConfirm() throws Exception {
         try (TestEnv env = TestEnv.create()) {
             // 建公会 + 会长大额充值 50.00 需要玩家余额

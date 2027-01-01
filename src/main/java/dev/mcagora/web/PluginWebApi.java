@@ -4,27 +4,28 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.mcagora.McAgoraPlugin;
+import dev.mcagora.application.MenuState;
+import dev.mcagora.application.PlayerHub.Action;
+import dev.mcagora.market.DeliveryFlow;
+import dev.mcagora.shop.TradeActions;
+import dev.mcagora.shop.TradeService.Kind;
+import dev.mcagora.util.Result;
 import dev.mcagora.cache.Views.AccountView;
 import dev.mcagora.cache.Views.GuildSnapshot;
 import dev.mcagora.cache.Views.MemberView;
 import dev.mcagora.guild.Role;
 import dev.mcagora.land.ChunkMath;
 import dev.mcagora.land.LeaseView;
-import dev.mcagora.market.ItemCodec;
 import dev.mcagora.market.ListingView;
 import dev.mcagora.market.DeliveryService.ItemRow;
 import dev.mcagora.guild.GuildRules;
 import dev.mcagora.market.MarketRules;
-import dev.mcagora.shop.ShopCatalog;
-import dev.mcagora.shop.ShopSellOps;
 import dev.mcagora.task.DailyService.DailyView;
 import dev.mcagora.task.TaskService.TaskView;
 import dev.mcagora.util.Ids;
 import dev.mcagora.util.Money;
 import org.bukkit.Bukkit;
-import org.bukkit.Material;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -32,7 +33,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 
 /**
@@ -131,6 +131,11 @@ public final class PluginWebApi implements WebServer.WebApi {
             return;
         }
         boolean write = "POST".equals(method);
+        boolean mutation = WebWriteAudit.shouldAudit("POST", path) || path.endsWith("/preview");
+        if (mutation != write || (!write && !"GET".equals(method))) {
+            respond.accept(405, "{\"ok\":false,\"error\":\"method\"}");
+            return;
+        }
         if (write && mode != ModuleMode.READWRITE) {
             respond.accept(403, "{\"ok\":false,\"error\":\"readonly\"}");
             return;
@@ -145,7 +150,12 @@ public final class PluginWebApi implements WebServer.WebApi {
                     respond.accept(status, json);
                 }
                 : respond;
+        if (path.startsWith("/api/shop/receipt/") || path.startsWith("/api/mail/receipt/")) {
+            receipt(player, path, reply);
+            return;
+        }
         switch (path) {
+            case "/api/summary" -> summary(player, reply);
             case "/api/overview" -> overview(player, now, reply);
             case "/api/guild" -> guildInfo(player, reply);
             case "/api/guild/preview" -> guildPreview(player, body, now, reply);
@@ -176,11 +186,11 @@ public final class PluginWebApi implements WebServer.WebApi {
                 : path.startsWith("/api/shop") || path.startsWith("/api/market")
                         || path.startsWith("/api/inventory") ? "shopmarket"
                 : "overview";
-        String v = m.getOrDefault(key, "readwrite");
+        String v = m.getOrDefault(key, "off");
         try {
             return ModuleMode.valueOf(v.toUpperCase(java.util.Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            return ModuleMode.READWRITE;
+            return ModuleMode.OFF;
         }
     }
 
@@ -262,6 +272,10 @@ public final class PluginWebApi implements WebServer.WebApi {
         CompletableFuture<DailyView> df = plugin.daily().viewOf(player, now);
         CompletableFuture<Integer> mf = plugin.delivery().mailCountAsync(player);
         CompletableFuture.allOf(tf, df, mf).whenComplete((v, t) -> {
+            if (t != null) {
+                problem(respond, "error.internal", null);
+                return;
+            }
             List<TaskView> tasks = tf.getNow(List.of());
             int done = 0;
             int total = 0;
@@ -341,6 +355,10 @@ public final class PluginWebApi implements WebServer.WebApi {
         CompletableFuture<List<TaskView>> tf = plugin.tasks().tasksOf(player, now);
         CompletableFuture<DailyView> df = plugin.daily().viewOf(player, now);
         CompletableFuture.allOf(tf, df).whenComplete((v, t) -> {
+            if (t != null) {
+                problem(respond, "error.internal", null);
+                return;
+            }
             JsonObject out = new JsonObject();
             out.addProperty("ok", true);
             JsonArray tasks = new JsonArray();
@@ -402,7 +420,11 @@ public final class PluginWebApi implements WebServer.WebApi {
     // ---------- 邮箱 ----------
 
     private void mailInfo(UUID player, BiConsumer<Integer, String> respond) {
-        plugin.delivery().mailOf(player).thenAccept(rows -> {
+        plugin.delivery().mailOf(player).whenComplete((rows, error) -> {
+            if (error != null) {
+                problem(respond, "error.internal", null);
+                return;
+            }
             JsonObject out = new JsonObject();
             out.addProperty("ok", true);
             out.addProperty("capacity", plugin.config().market().mailCapacity());
@@ -423,85 +445,47 @@ public final class PluginWebApi implements WebServer.WebApi {
 
     private void mailClaim(UUID player, JsonObject body, long now,
                            BiConsumer<Integer, String> respond) {
-        if (!requireOnline(player, respond)) return;
+        UUID id = operation(body);
         boolean all = body.has("all") && body.get("all").isJsonPrimitive()
-                && body.get("all").getAsBoolean();
-        if (all) {
-            plugin.delivery().takeAllMail(player, now).whenComplete((rows, t) -> {
-                if (t != null || rows == null) {
-                    respond.accept(500, "{\"ok\":false,\"error\":\"internal\"}");
-                    return;
-                }
-                plugin.scheduler().sync(() -> {
-                    Player p = Bukkit.getPlayer(player);
-                    if (p == null) {
-                        for (ItemRow row : rows) {
-                            plugin.delivery().overflow(player, row.itemBytes(), row.itemName(),
-                                    row.quantity(), row.reason(), now);
-                        }
-                        respond.accept(400, "{\"ok\":false,\"error\":\"require-online\"}");
-                        return;
-                    }
-                    int total = 0;
-                    for (ItemRow row : rows) {
-                        dev.mcagora.market.DeliveryFlow.claim(plugin, p, row);
-                        total++;
-                    }
-                    plugin.delivery().escrowSweep(now);
-                    JsonObject out = new JsonObject();
-                    out.addProperty("ok", true);
-                    out.addProperty("claimed", total);
-                    respond.accept(200, GSON.toJson(out));
-                });
-            });
-        } else {
-            long id = longv(body, "id");
-            plugin.delivery().takeMail(player, id, now).whenComplete((row, t) -> {
-                if (t != null) {
-                    respond.accept(500, "{\"ok\":false,\"error\":\"internal\"}");
-                    return;
-                }
-                if (row == null) {
-                    respond.accept(400, "{\"ok\":false,\"error\":\"mail.not-found\"}");
-                    return;
-                }
-                plugin.scheduler().sync(() -> {
-                    Player p = Bukkit.getPlayer(player);
-                    if (p == null) {
-                        plugin.delivery().overflow(player, row.itemBytes(), row.itemName(),
-                                row.quantity(), row.reason(), now);
-                        respond.accept(400, "{\"ok\":false,\"error\":\"require-online\"}");
-                        return;
-                    }
-                    dev.mcagora.market.DeliveryFlow.claim(plugin, p, row);
-                    JsonObject out = new JsonObject();
-                    out.addProperty("ok", true);
-                    out.addProperty("claimed", 1);
-                    respond.accept(200, GSON.toJson(out));
-                });
-            });
+                && body.getAsJsonPrimitive("all").isBoolean() && body.get("all").getAsBoolean();
+        long mailId = longv(body, "id");
+        if (id == null || (all ? body.has("id") : mailId < 1)) {
+            problem(respond, "asset.invalid", id);
+            return;
         }
+        DeliveryFlow.claim(plugin, player, all ? null : mailId, id, now).whenComplete((r, t) -> {
+            if (failed(respond, id, r, t)) return;
+            JsonObject out = success(id);
+            out.add("receipts", GSON.toJsonTree(r.value));
+            out.addProperty("claimed", r.value.stream().mapToInt(row -> row.given()).sum());
+            out.addProperty("remaining", r.value.stream().mapToInt(row -> row.remaining()).sum());
+            out.addProperty("review", r.value.stream().anyMatch(row -> row.state().equals("REVIEW")
+                    || row.state().equals("APPLYING")));
+            respond.accept(200, GSON.toJson(out));
+        });
     }
 
     // ---------- 背包（主线程快照） ----------
 
     private void inventoryInfo(UUID player, BiConsumer<Integer, String> respond) {
-        if (!requireOnline(player, respond)) return;
         plugin.scheduler().sync(() -> {
             Player p = Bukkit.getPlayer(player);
+            if (p == null || !p.isOnline()) {
+                problem(respond, "asset.offline", null);
+                return;
+            }
+            if (!p.hasPermission(Action.SHOP_SELL.permission()) && !p.hasPermission(Action.MARKET_LIST.permission())) {
+                problem(respond, "error.no-permission", null);
+                return;
+            }
             JsonObject out = new JsonObject();
             out.addProperty("ok", true);
             JsonArray arr = new JsonArray();
-            if (p == null) {
-                out.addProperty("online", false);
-                out.add("slots", arr);
-                respond.accept(200, GSON.toJson(out));
-                return;
-            }
             out.addProperty("online", true);
             for (WebInventoryBridge.SlotView s : inventory.snapshot(p)) {
                 JsonObject o = new JsonObject();
                 o.addProperty("slot", s.slot());
+                o.addProperty("version", s.version());
                 o.addProperty("material", s.material());
                 o.addProperty("name", s.name());
                 o.addProperty("amount", s.amount());
@@ -519,160 +503,42 @@ public final class PluginWebApi implements WebServer.WebApi {
 
     private void marketListCreate(UUID player, JsonObject body, long now,
                                   BiConsumer<Integer, String> respond) {
-        int slot = intv(body, "slot");
-        int wantQty = intv(body, "qty");
-        long unitPrice;
         try {
-            unitPrice = Money.parseCents(str(body, "unitPrice"));
-        } catch (NumberFormatException e) {
-            respond.accept(400, "{\"ok\":false,\"error\":\"market.invalid-price\"}");
-            return;
+            submitItem(player, body, Kind.LIST, Money.parseCents(str(body, "unitPrice")), respond);
+        } catch (NumberFormatException ex) {
+            problem(respond, "market.invalid-price", operation(body));
         }
-        if (unitPrice <= 0) {
-            respond.accept(400, "{\"ok\":false,\"error\":\"market.invalid-price\"}");
-            return;
-        }
-        if (!requireOnline(player, respond)) return;
-        final ItemStack[] listed = new ItemStack[1];
-        final byte[][] bytes = new byte[1][];
-        final String[] name = new String[1];
-        final int[] qtyArr = new int[1];
-        final String[] err = new String[1];
-        CompletableFuture<Boolean> once = new CompletableFuture<>();
-        plugin.scheduler().sync(() -> {
-            try {
-                Player p = Bukkit.getPlayer(player);
-                if (p == null) { err[0] = "require-online"; return; }
-                ItemStack item = p.getInventory().getItem(slot);
-                if (item == null || item.getType().isAir()) { err[0] = "market.hand-empty"; return; }
-                int qty = Math.max(1, Math.min(item.getAmount(),
-                        wantQty <= 0 ? item.getAmount() : wantQty));
-                ItemStack clone = item.clone();
-                clone.setAmount(qty);
-                bytes[0] = ItemCodec.encode(plugin, clone);
-                name[0] = ItemCodec.nameOf(clone);
-                if (qty >= item.getAmount()) {
-                    p.getInventory().setItem(slot, null);
-                } else {
-                    item.setAmount(item.getAmount() - qty);
-                    p.getInventory().setItem(slot, item);
-                }
-                listed[0] = clone;
-                qtyArr[0] = qty;
-            } finally {
-                once.complete(true);
-            }
-        });
-        try {
-            once.get(3, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            respond.accept(500, "{\"ok\":false,\"error\":\"internal\"}");
-            return;
-        }
-        if (err[0] != null) {
-            respond.accept(400, "{\"ok\":false,\"error\":\"" + err[0] + "\"}");
-            return;
-        }
-        plugin.market().list(player, bytes[0], name[0], qtyArr[0], unitPrice, now)
-                .whenComplete((r, t) -> {
-                    if (t != null || r == null || !r.ok) {
-                        plugin.scheduler().sync(() ->
-                                dev.mcagora.command.MarketCommand.giveBackOrMail(plugin, player, listed[0]));
-                        if (t != null || r == null) {
-                            respond.accept(500, "{\"ok\":false,\"error\":\"internal\"}");
-                        } else {
-                            JsonObject out = new JsonObject();
-                            out.addProperty("ok", false);
-                            out.addProperty("error", r.code);
-                            respond.accept(400, GSON.toJson(out));
-                        }
-                        return;
-                    }
-                    JsonObject out = new JsonObject();
-                    out.addProperty("ok", true);
-                    out.addProperty("id", r.value.listingId());
-                    out.addProperty("expireAt", r.value.expireAt());
-                    out.addProperty("name", plugin.itemNames().ofStored(name[0]));
-                    out.addProperty("qty", qtyArr[0]);
-                    out.addProperty("unitPrice", unitPrice);
-                    respond.accept(200, GSON.toJson(out));
-                });
     }
 
-    // ---------- 商店卖出（读背包，需在线） ----------
+    private void shopSell(UUID player, JsonObject body, long now, BiConsumer<Integer, String> respond) {
+        submitItem(player, body, Kind.SELL, longv(body, "sellUnit"), respond);
+    }
 
-    private void shopSell(UUID player, JsonObject body, long now,
-                          BiConsumer<Integer, String> respond) {
-        String matName = str(body, "item");
-        int wantQty = intv(body, "qty");
-        if (!requireOnline(player, respond)) return;
-        final Material[] mat = new Material[1];
-        final int[] removed = new int[1];
-        final long[] income = new long[1];
-        final String[] err = new String[1];
-        CompletableFuture<Boolean> once = new CompletableFuture<>();
-        plugin.scheduler().sync(() -> {
-            try {
-                Player p = Bukkit.getPlayer(player);
-                if (p == null) { err[0] = "require-online"; return; }
-                Material m = Material.matchMaterial(matName);
-                if (m == null) { err[0] = "shop.unknown-item"; return; }
-                ShopCatalog.Entry entry = plugin.shopCatalog().entry(m);
-                if (entry == null) { err[0] = "shop.unknown-item"; return; }
-                if (!entry.sellable()) { err[0] = "shop.not-sellable"; return; }
-                long sellUnit = entry.sellCents(plugin.config().market().shopSellRate());
-                int have = ShopSellOps.countSellable(p, m);
-                int qty = Math.min(have, wantQty <= 0 ? Integer.MAX_VALUE : wantQty);
-                if (qty <= 0) { err[0] = "shop.none-to-sell"; return; }
-                int removedCount = ShopSellOps.removeSellable(p, m, qty);
-                mat[0] = m;
-                removed[0] = removedCount;
-                income[0] = sellUnit * removedCount;
-            } finally {
-                once.complete(true);
-            }
-        });
+    private void submitItem(UUID player, JsonObject body, Kind kind, long price,
+                            BiConsumer<Integer, String> respond) {
+        UUID id = operation(body);
+        int slot;
         try {
-            once.get(3, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            respond.accept(500, "{\"ok\":false,\"error\":\"internal\"}");
+            slot = Integer.parseInt(str(body, "slot"));
+        } catch (NumberFormatException ex) {
+            problem(respond, "asset.invalid", id);
             return;
         }
-        if (err[0] != null) {
-            respond.accept(400, "{\"ok\":false,\"error\":\"" + err[0] + "\"}");
-            return;
-        }
-        final Material matF = mat[0];
-        final int removedF = removed[0];
-        final long incomeF = income[0];
-        plugin.queue().submitTx(conn -> {
-            dev.mcagora.economy.Ledger.addBalance(conn, player, incomeF);
-            dev.mcagora.audit.AuditLog.write(conn, now, "web:" + nameOf(player),
-                    dev.mcagora.audit.AuditLog.SHOP_SELL, incomeF, matF.name(), "qty=" + removedF);
-            return dev.mcagora.util.Result.success(dev.mcagora.economy.Ledger.balanceOf(conn, player));
-        }).whenComplete((r, t) -> {
-            if (t != null || r == null || !r.ok) {
-                plugin.scheduler().sync(() -> {
-                    Player p = Bukkit.getPlayer(player);
-                    if (p != null && removedF > 0) {
-                        p.getInventory().addItem(new ItemStack(matF, removedF));
+        plugin.trades().submit(player, id, kind, slot, str(body, "version"), false, intv(body, "qty"), price)
+                .thenApply(TradeActions::outcome).whenComplete((r, t) -> {
+                    if (failed(respond, id, r, t)) return;
+                    JsonObject out = success(id);
+                    if (kind == Kind.LIST) {
+                        out.addProperty("id", r.value.reference());
+                        out.addProperty("unitPrice", price);
+                    } else {
+                        out.addProperty("income", r.value.totalCents());
+                        out.addProperty("balance", r.value.balance());
+                        out.addProperty("removed", r.value.removed());
                     }
+                    out.addProperty("qty", r.value.quantity());
+                    respond.accept(200, GSON.toJson(out));
                 });
-                respond.accept(500, "{\"ok\":false,\"error\":\"internal\"}");
-                return;
-            }
-            long newBalance = r.value == null ? 0L : (Long) r.value;
-            AccountView acc = plugin.cache().account(player);
-            if (acc != null) {
-                plugin.cache().putAccount(new AccountView(player, acc.name(), newBalance, acc.lastSeen()));
-            }
-            JsonObject out = new JsonObject();
-            out.addProperty("ok", true);
-            out.addProperty("removed", removedF);
-            out.addProperty("income", incomeF);
-            out.addProperty("balance", newBalance);
-            respond.accept(200, GSON.toJson(out));
-        });
     }
 
     private void landInfo(UUID player, BiConsumer<Integer, String> respond) {
@@ -880,7 +746,7 @@ public final class PluginWebApi implements WebServer.WebApi {
             }
             case "dissolve" -> {
                 final var members = new java.util.ArrayList<>(guild.members().keySet());
-                plugin.guilds().dissolve(gid, "web:" + nameOf(player), false, now)
+                plugin.guilds().dissolve(gid, p.toString(), false, now)
                         .whenComplete((r, t) -> {
                             respondResult(respond, r, t, "guild", null);
                             if (r != null && r.ok) {
@@ -1076,113 +942,89 @@ public final class PluginWebApi implements WebServer.WebApi {
 
     // ---------- 商店 / 市场（涉及背包：要求在线，主线程续接） ----------
 
-    private boolean requireOnline(UUID player, BiConsumer<Integer, String> respond) {
-        // Bukkit 调用经主线程调度（§11.6：HTTP 线程不直接调用 Bukkit API）
-        Boolean[] online = new Boolean[1];
-        java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
+    private void shopBuy(UUID player, JsonObject body, long now, BiConsumer<Integer, String> respond) {
+        UUID id = operation(body);
+        long price = longv(body, "unitCents");
+        if (id == null || price <= 0) {
+            problem(respond, "asset.invalid", id);
+            return;
+        }
+        plugin.trades().buy(player, id, str(body, "item"), intv(body, "qty"), price).whenComplete((r, t) -> {
+            if (failed(respond, id, r, t)) return;
+            JsonObject out = success(id);
+            out.addProperty("cost", Money.format(r.value.cost()));
+            out.addProperty("pendingId", r.value.pendingId());
+            respond.accept(200, GSON.toJson(out));
+        });
+    }
+
+    private void summary(UUID player, BiConsumer<Integer, String> respond) {
+        var allowed = java.util.EnumSet.of(Action.WALLET, Action.MAIL);
+        if (moduleOf("/api/mail") == ModuleMode.READWRITE) allowed.add(Action.MAIL_CLAIM);
+        if (moduleOf("/api/guild") != ModuleMode.OFF) allowed.add(Action.INVITES);
+        if (moduleOf("/api/shop") == ModuleMode.READWRITE) {
+            allowed.addAll(List.of(Action.SHOP_BUY, Action.SHOP_SELL, Action.MARKET_BUY, Action.MARKET_LIST));
+        }
         plugin.scheduler().sync(() -> {
             Player p = Bukkit.getPlayer(player);
-            boolean ok = p != null && p.isOnline();
-            online[0] = ok;
-            f.complete(ok);
+            if (p != null) allowed.removeIf(a -> !p.hasPermission(a.permission()));
+            plugin.playerHub().summary(player, player, p != null && p.isOnline(), allowed).whenComplete((r, t) -> {
+                if (failed(respond, null, r, t)) return;
+                JsonObject out = GSON.toJsonTree(r.value).getAsJsonObject();
+                out.addProperty("ok", true);
+                out.addProperty("timezone", plugin.config().timezone().getId());
+                respond.accept(200, GSON.toJson(out));
+            });
         });
-        try {
-            boolean ok = f.get(3, java.util.concurrent.TimeUnit.SECONDS);
-            if (!ok) {
-                respond.accept(400, "{\"ok\":false,\"error\":\"require-online\"}");
-            }
-            return ok;
-        } catch (Exception e) {
-            respond.accept(500, "{\"ok\":false,\"error\":\"internal\"}");
-            return false;
+    }
+
+    private void receipt(UUID player, String path, BiConsumer<Integer, String> respond) {
+        UUID id = parseId(path.substring(path.lastIndexOf('/') + 1));
+        if (id == null) {
+            problem(respond, "asset.invalid", null);
+            return;
+        }
+        if (path.startsWith("/api/mail/")) {
+            plugin.delivery().receipts(player, id.toString()).whenComplete((r, t) -> receiptReply(id, respond, r, t));
+        } else {
+            plugin.trades().service().receipt(player, id).whenComplete((r, t) -> receiptReply(id, respond, r, t));
         }
     }
 
-    private void shopBuy(UUID player, JsonObject body, long now,
-                         BiConsumer<Integer, String> respond) {
-        String item = str(body, "item");
-        // 与游戏内 /shop buy 保持一致：1..512；特殊物品多件现在会真实入队，避免大数量刷主线程。
-        int qty = Math.max(1, Math.min(512, intv(body, "qty")));
-        if (!requireOnline(player, respond)) return;
-        // 特殊物品走 SpecialItemService（限量防超卖），原版物品走商店通道
-        dev.mcagora.special.SpecialCatalog.Entry special = plugin.specialCatalog().entry(item);
-        if (special != null) {
-            // 物品编码只在主线程做（§P1 约束 4）
-            final byte[][] enc = new byte[1][];
-            final String[] encName = new String[1];
-            java.util.concurrent.CompletableFuture<Boolean> once =
-                    new java.util.concurrent.CompletableFuture<>();
-            plugin.scheduler().sync(() -> {
-                var stack = plugin.specialListener().build(special, 1);
-                enc[0] = ItemCodec.encode(plugin, stack);
-                encName[0] = ItemCodec.nameOf(stack);
-                once.complete(true);
-            });
-            try {
-                once.get(3, java.util.concurrent.TimeUnit.SECONDS);
-            } catch (Exception e) {
-                respond.accept(500, "{\"ok\":false,\"error\":\"internal\"}");
-                return;
-            }
-            plugin.specials().buyEncoded(player, item, qty, enc[0], encName[0], now)
-                    .whenComplete((r, t) -> {
-                        respondResult(respond, r, t, "cost", null);
-                        if (t == null && r != null && r.ok) {
-                            dev.mcagora.economy.BalanceCache.refresh(plugin, player);
-                        }
-                    });
-            plugin.scheduler().sync(() -> dev.mcagora.market.DeliveryFlow.pump(plugin));
-            return;
-        }
-        dev.mcagora.shop.ShopCatalog.Entry entry = null;
-        try {
-            var mat = org.bukkit.Material.matchMaterial(item);
-            if (mat != null) entry = plugin.shopCatalog().entry(mat);
-        } catch (Exception ignored) {
-            // 非法材质名
-        }
-        if (entry == null) {
-            respond.accept(400, "{\"ok\":false,\"error\":\"unknown-item\"}");
-            return;
-        }
-        long cost = entry.buyCents() * qty;
-        final var entryF = entry;
-        // 物品编码只在主线程做（§P1 约束 4）；HTTP 线程短暂等待（不阻塞主线程）
-        final byte[][] encoded = new byte[1][];
-        final String[] encodedName = new String[1];
-        java.util.concurrent.CompletableFuture<Boolean> encodedOnce =
-                new java.util.concurrent.CompletableFuture<>();
-        plugin.scheduler().sync(() -> {
-            var stack = new org.bukkit.inventory.ItemStack(entryF.material(), 1);
-            encoded[0] = ItemCodec.encode(plugin, stack);
-            encodedName[0] = ItemCodec.nameOf(stack);
-            encodedOnce.complete(true);
-        });
-        try {
-            encodedOnce.get(3, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (Exception e) {
-            respond.accept(500, "{\"ok\":false,\"error\":\"internal\"}");
-            return;
-        }
-        final byte[] bytesF = encoded[0];
-        final String nameF = encodedName[0];
-        plugin.queue().submitTx(conn -> {
-            if (!dev.mcagora.economy.Ledger.tryWithdraw(conn, player, cost)) {
-                return dev.mcagora.util.Result.fail("market.insufficient", Money.format(cost));
-            }
-            dev.mcagora.market.DeliveryService.enqueue(conn, player, bytesF, nameF, qty,
-                    dev.mcagora.market.DeliveryService.REASON_SHOP, now);
-            dev.mcagora.audit.AuditLog.write(conn, now, "web:" + nameOf(player),
-                    dev.mcagora.audit.AuditLog.SHOP_BUY, cost, entryF.material().name(),
-                    "qty=" + qty);
-            return dev.mcagora.util.Result.success(null);
-        }).whenComplete((r, t) -> {
-            respondResult(respond, r, t, "cost", Money.format(cost));
-            if (t == null && r != null && r.ok) {
-                dev.mcagora.economy.BalanceCache.refresh(plugin, player);
-            }
-            plugin.scheduler().sync(() -> dev.mcagora.market.DeliveryFlow.pump(plugin));
-        });
+    private static void receiptReply(UUID id, BiConsumer<Integer, String> respond, Result<?> result, Throwable t) {
+        if (failed(respond, id, result, t)) return;
+        JsonObject out = success(id);
+        out.add("receipt", GSON.toJsonTree(result.value));
+        respond.accept(200, GSON.toJson(out));
+    }
+
+    private static UUID operation(JsonObject body) { return parseId(str(body, "operationId")); }
+
+    private static UUID parseId(String raw) {
+        try { return raw.length() == 36 ? UUID.fromString(raw) : null; }
+        catch (IllegalArgumentException ex) { return null; }
+    }
+
+    private static JsonObject success(UUID id) {
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", true);
+        out.addProperty("operationId", id.toString());
+        return out;
+    }
+
+    private static boolean failed(BiConsumer<Integer, String> respond, UUID id, Result<?> r, Throwable t) {
+        if (t == null && r != null && r.ok) return false;
+        problem(respond, t != null || r == null ? "error.internal" : r.code, id);
+        return true;
+    }
+
+    private static void problem(BiConsumer<Integer, String> respond, String code, UUID id) {
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", false);
+        out.addProperty("error", code);
+        out.addProperty("message", MenuState.Feedback.failure(code).text());
+        if (id != null) out.addProperty("operationId", id.toString());
+        respond.accept("error.internal".equals(code) ? 500 : 400, GSON.toJson(out));
     }
 
     private void marketPreview(UUID player, JsonObject body, long now,
@@ -1209,9 +1051,8 @@ public final class PluginWebApi implements WebServer.WebApi {
         final UUID p = player;
         switch (action) {
             case "buy" -> {
-                if (!requireOnline(p, respond)) return;
                 long id = longv(body, "id");
-                plugin.market().buy(p, id, now).whenComplete((r, t) -> {
+                plugin.trades().buyListing(p, id).whenComplete((r, t) -> {
                     respondResult(respond, r, t, "listing", String.valueOf(id));
                     plugin.scheduler().sync(() -> {
                         dev.mcagora.market.DeliveryFlow.pump(plugin);

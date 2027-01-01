@@ -229,6 +229,8 @@ public final class Schema {
             )
             """
         });
+        // v5 的各表由拥有它们的存储层创建，仍与版本标记在同一迁移事务内。
+        MIGRATIONS.put(5, new String[]{"CREATE INDEX idx_audit_action_time ON audit_log(action,time)"});
     }
 
     private Schema() {}
@@ -255,12 +257,21 @@ public final class Schema {
                         + "version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)");
             }
             int current = currentVersion(c);
+            if (current > 5) throw new SQLException("数据库版本高于此插件支持的 v5，已停止加载");
             for (Map.Entry<Integer, String[]> e : MIGRATIONS.entrySet()) {
                 if (e.getKey() <= current) continue;
                 try (Statement st = c.createStatement()) {
                     for (String ddl : e.getValue()) {
                         st.execute(ddl);
                     }
+                }
+                if (e.getKey() == 5) {
+                    dev.mcagora.economy.Wallet.install(c);
+                    dev.mcagora.land.LeaseCosts.install(c);
+                    dev.mcagora.market.DeliveryService.install(c);
+                    dev.mcagora.market.MarketService.install(c);
+                    dev.mcagora.shop.TradeStore.install(c);
+                    dev.mcagora.application.LocationAudit.install(c);
                 }
                 try (PreparedStatement ps = c.prepareStatement(
                         "INSERT INTO schema_version(version, applied_at) VALUES(?,?)")) {

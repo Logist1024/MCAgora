@@ -1,0 +1,225 @@
+{
+  "server_sha256": "95f871fd6d055ba10b5a058768ddad43b0be0286480c8eba435c835c95d5f19c",
+  "plugin_sha256": "d5c48e203c8f9880c49160decbc901ac059a477f15c47f4335332161adebb05f",
+  "host": "127.0.0.1",
+  "checks": [
+    {
+      "case": "recommended",
+      "enabled": true,
+      "web": true,
+      "probe": false
+    },
+    {
+      "case": "pack-loaded",
+      "prompt": true,
+      "protocol": 775,
+      "initial": "vanilla",
+      "after": "mcagora"
+    },
+    {
+      "case": "tour-loaded",
+      "shortfall": [
+        10,
+        14
+      ],
+      "threeClicksRemaining": 2,
+      "chunks": 3,
+      "quote": 500,
+      "afterUndo": 150,
+      "reopenChunks": 2,
+      "customModels": [
+        "all",
+        "back",
+        "book",
+        "border",
+        "bread",
+        "close",
+        "compass",
+        "confirm",
+        "crest",
+        "disabled",
+        "grass",
+        "guild",
+        "here",
+        "home",
+        "mail",
+        "minus",
+        "plus",
+        "quest",
+        "selected",
+        "shop",
+        "sound",
+        "star",
+        "wait",
+        "wallet"
+      ]
+    },
+    {
+      "case": "controls",
+      "effect": "ui.button.click",
+      "mutedClicks": 3,
+      "mutedPackets": 0,
+      "restoredPackets": 1,
+      "shiftNumberAndDrag": "no navigation",
+      "sneakSwap": [
+        true,
+        false
+      ]
+    },
+    {
+      "case": "desktop",
+      "width": 1366,
+      "chromium": "158.0.8127.0",
+      "realLogin": true,
+      "dailyReturn": true,
+      "emptyMail": true,
+      "logoutClears": true
+    },
+    {
+      "case": "pack-declined",
+      "prompt": true,
+      "protocol": 775,
+      "initial": "vanilla",
+      "after": "vanilla"
+    },
+    {
+      "case": "tour-declined",
+      "shortfall": [
+        10,
+        14
+      ],
+      "threeClicksRemaining": 2,
+      "chunks": 3,
+      "quote": 500,
+      "afterUndo": 150,
+      "reopenChunks": 2,
+      "customModels": []
+    },
+    {
+      "case": "mobile",
+      "width": 390,
+      "chromium": "158.0.8127.0",
+      "realLogin": true,
+      "dailyReturn": true,
+      "emptyMail": true,
+      "logoutClears": true
+    },
+    {
+      "case": "pack-failed",
+      "prompt": true,
+      "protocol": 775,
+      "initial": "vanilla",
+      "after": "vanilla"
+    },
+    {
+      "case": "tour-failed",
+      "shortfall": [
+        10,
+        14
+      ],
+      "threeClicksRemaining": 2,
+      "chunks": 3,
+      "quote": 500,
+      "afterUndo": 150,
+      "reopenChunks": 2,
+      "customModels": []
+    },
+    {
+      "case": "inventory",
+      "emptyInventories": 3
+    },
+    {
+      "case": "stop-recommended",
+      "exit": 0,
+      "listeners": 0
+    },
+    {
+      "case": "assets-recommended",
+      "unchanged_wallets": 3,
+      "empty_player_saves": 3,
+      "trades": 0,
+      "leases": 0,
+      "deliveries": 0,
+      "mail": 0
+    },
+    {
+      "case": "no-offer",
+      "enabled": true,
+      "web": true,
+      "probe": false
+    },
+    {
+      "case": "tour-no-offer",
+      "shortfall": [
+        10,
+        14
+      ],
+      "threeClicksRemaining": 2,
+      "chunks": 3,
+      "quote": 500,
+      "afterUndo": 150,
+      "reopenChunks": 2,
+      "customModels": []
+    },
+    {
+      "case": "close-while-waiting",
+      "forcedReopen": false,
+      "receiptRecovered": true,
+      "simulationRemaining": 1234
+    },
+    {
+      "case": "stop-no-offer",
+      "exit": 0,
+      "listeners": 0
+    },
+    {
+      "case": "assets-no-offer",
+      "unchanged_wallets": 3,
+      "empty_player_saves": 3,
+      "trades": 0,
+      "leases": 0,
+      "deliveries": 0,
+      "mail": 0
+    },
+    {
+      "case": "no-permission",
+      "enabled": true,
+      "web": true,
+      "probe": false
+    },
+    {
+      "case": "denied",
+      "menu": false,
+      "joinLink": false
+    },
+    {
+      "case": "stop-no-permission",
+      "exit": 0,
+      "listeners": 0
+    },
+    {
+      "case": "assets-no-permission",
+      "unchanged_wallets": 3,
+      "empty_player_saves": 3,
+      "trades": 0,
+      "leases": 0,
+      "deliveries": 0,
+      "mail": 0
+    },
+    {
+      "case": "tls",
+      "requests": [
+        {
+          "status": 200,
+          "bytes": 25048
+        }
+      ],
+      "sha1": "b74503457c2b4a04bbb502ec458b98233173dbc7"
+    },
+    {
+      "case": "complete",
+      "test_profile": true,
+      "operators": 0
+    }
+  ]
+}

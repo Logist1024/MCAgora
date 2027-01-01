@@ -1,12 +1,10 @@
 package dev.mcagora.economy;
 
-import dev.mcagora.audit.AuditLog;
 import dev.mcagora.cache.DataCache;
 import dev.mcagora.cache.Views.AccountView;
 import dev.mcagora.db.Database;
 import dev.mcagora.db.WriteQueue;
 import dev.mcagora.util.Ids;
-import dev.mcagora.util.Money;
 import dev.mcagora.util.Result;
 
 import java.sql.Connection;
@@ -22,17 +20,17 @@ import java.util.logging.Logger;
  */
 public final class Ledger {
 
-    private final Database db;
     private final WriteQueue queue;
     private final DataCache cache;
-    private final Logger logger;
+    private final Wallet wallet;
 
     public Ledger(Database db, WriteQueue queue, DataCache cache, Logger logger) {
-        this.db = db;
         this.queue = queue;
         this.cache = cache;
-        this.logger = logger;
+        this.wallet = new Wallet(queue, cache);
     }
+
+    public Wallet wallet() { return wallet; }
 
     // ---------- 事务内静态工具（供 GuildService 等复用） ----------
 
@@ -86,11 +84,13 @@ public final class Ledger {
     public static void addBalance(Connection c, UUID uuid, long delta) throws SQLException {
         if (delta <= 0) throw new IllegalArgumentException("delta must be positive");
         try (PreparedStatement ps = c.prepareStatement(
-                "UPDATE players SET balance_cents = balance_cents + ? WHERE uuid = ?")) {
+                "UPDATE players SET balance_cents = balance_cents + ? WHERE uuid = ? "
+                        + "AND balance_cents <= ? - frozen_cents")) {
             ps.setLong(1, delta);
             ps.setString(2, Ids.fmt(uuid));
+            ps.setLong(3, Long.MAX_VALUE - delta);
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("addBalance affected 0 rows for " + uuid);
+                throw new SQLException("账户不存在或钱包总额超出上限");
             }
         }
     }
@@ -112,78 +112,21 @@ public final class Ledger {
 
     /** 加入/退出/定时刷新：upsert 账户并回填缓存。 */
     public CompletableFuture<Result<Long>> touch(UUID uuid, String name, long now) {
-        return queue.submitTx(conn -> {
-            long balance = touchAccount(conn, uuid, name, now);
-            return Result.success(balance);
-        }).thenApply(r -> {
-            if (r.ok) patchAccountCache(uuid, name, now);
-            return r;
+        AccountView[] patch = new AccountView[1];
+        return queue.submitTx(() -> cache.putAccount(patch[0]), conn -> {
+            upsertAccount(conn, uuid, name, now);
+            patch[0] = snapshot(conn, uuid);
+            return Result.success(patch[0].balanceCents());
         });
     }
 
-    /** 金币物品存入余额（§4.4）：加余额 + 审计。失败码由调用方传入。 */
-    public CompletableFuture<Result<Long>> deposit(UUID uuid, long cents, long now,
-                                                   String auditTarget, String detail, String failCode) {
-        return queue.submitTx(conn -> {
-            if (!accountExists(conn, uuid)) return Result.fail(failCode);
-            addBalance(conn, uuid, cents);
-            AuditLog.write(conn, now, Ids.fmt(uuid), AuditLog.BALANCE_DEPOSIT,
-                    cents, auditTarget, detail);
-            long balance = balanceOf(conn, uuid);
-            return Result.success(balance);
-        }).thenApply(r -> {
-            if (r.ok) bumpBalanceCache(uuid, r.value);
-            return r;
-        });
-    }
-
-    /** 提现扣款（§4.4）：余额足够才扣 + 审计。 */
-    public CompletableFuture<Result<Long>> withdraw(UUID uuid, long cents, long now,
-                                                    String auditTarget, String detail, String failCode) {
-        return queue.submitTx(conn -> {
-            if (!tryWithdraw(conn, uuid, cents)) {
-                // 模板占位符顺序：%balance%（当前）→ %amount%（本次所需）
-                return Result.fail(failCode, Money.format(balanceOf(conn, uuid)), Money.format(cents));
+    public static AccountView snapshot(Connection c, UUID uuid) throws SQLException {
+        try (var ps = c.prepareStatement("SELECT name, balance_cents, last_seen FROM players WHERE uuid=?")) {
+            ps.setString(1, Ids.fmt(uuid));
+            try (var rs = ps.executeQuery()) {
+                if (!rs.next()) throw new SQLException("钱包账户不存在");
+                return new AccountView(uuid, rs.getString(1), rs.getLong(2), rs.getLong(3));
             }
-            AuditLog.write(conn, now, Ids.fmt(uuid), AuditLog.BALANCE_WITHDRAW,
-                    cents, auditTarget, detail);
-            long balance = balanceOf(conn, uuid);
-            return Result.success(balance);
-        }).thenApply(r -> {
-            if (r.ok) bumpBalanceCache(uuid, r.value);
-            return r;
-        });
-    }
-
-    /** 提现发放失败时的补偿：退回余额（不再重复审计为收入，detail 里注明补偿）。 */
-    public CompletableFuture<Result<Long>> refund(UUID uuid, long cents, long now, String detail) {
-        return queue.submitTx(conn -> {
-            if (!accountExists(conn, uuid)) return Result.fail("error.internal");
-            addBalance(conn, uuid, cents);
-            AuditLog.write(conn, now, Ids.fmt(uuid), AuditLog.BALANCE_WITHDRAW + "_REFUND",
-                    cents, Ids.fmt(uuid), detail);
-            return Result.success(balanceOf(conn, uuid));
-        }).thenApply(r -> {
-            if (r.ok) bumpBalanceCache(uuid, r.value);
-            return r;
-        });
-    }
-
-    // ---------- 缓存补丁（提交成功后在队列线程执行） ----------
-
-    private void patchAccountCache(UUID uuid, String name, long now) {
-        AccountView old = cache.account(uuid);
-        long balance = old == null ? 0L : old.balanceCents();
-        cache.putAccount(new AccountView(uuid, name, balance, now));
-    }
-
-    private void bumpBalanceCache(UUID uuid, long newBalance) {
-        AccountView old = cache.account(uuid);
-        if (old == null) {
-            // 尚无缓存（极端情况）：由启动全量加载兜底，这里仅记录。
-            logger.warning("[cache] account not cached: " + uuid);
-        } else {
-            cache.putAccount(new AccountView(uuid, old.name(), newBalance, old.lastSeen()));
         }
     }
 }

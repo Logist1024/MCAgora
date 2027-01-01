@@ -1,0 +1,32 @@
+{
+  "scope": "loopback only; not Minecraft client loading or public hosting",
+  "python": "3.13.5",
+  "openssl": "OpenSSL 3.5.10 1 Dec 2026",
+  "transport": "TLSv1.3",
+  "host": "pack.mcagora.test",
+  "requests": [
+    {
+      "status": 200,
+      "bytes": 25048
+    },
+    {
+      "status": 404,
+      "bytes": 0
+    }
+  ],
+  "content_type": "application/zip",
+  "sha1": "b74503457c2b4a04bbb502ec458b98233173dbc7",
+  "sha256": "b6342b065a4d2deec524fac47183efa2655b0d8813a0ed161d1c717bb2397351",
+  "verified": {
+    "format": "84.0",
+    "entries": 75,
+    "decoded_png": 25,
+    "models": 24,
+    "fallback_matches": 24,
+    "pixels_match_2x_source": 24
+  },
+  "wrong_hostname_rejected": true,
+  "wrong_hash_rejected": true,
+  "listener_closed": true,
+  "temporary_ca_removed": true
+}

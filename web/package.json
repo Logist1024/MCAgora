@@ -1,0 +1,21 @@
+{
+  "name": "mcagora-hub",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --mode sample --host 127.0.0.1",
+    "check": "vue-tsc --noEmit",
+    "build": "vite build && node publish.mjs",
+    "sample": "vite build --mode sample && node offline.mjs",
+    "test": "node test.mjs"
+  },
+  "dependencies": { "vue": "3.5.49" },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "playwright-core": "^1.55.0",
+    "typescript": "~5.9.3",
+    "vite": "7.3.8",
+    "vue-tsc": "^3.1.0"
+  }
+}

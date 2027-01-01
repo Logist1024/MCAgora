@@ -9,7 +9,7 @@ import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
-import org.bukkit.plugin.java.JavaPlugin;
+import dev.mcagora.McAgoraPlugin;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -26,25 +26,22 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Messages {
 
-    private final JavaPlugin plugin;
+    private final McAgoraPlugin plugin;
     private final Map<String, String> cache = new ConcurrentHashMap<>();
     private volatile String prefix = "";
 
-    private Messages(JavaPlugin plugin) {
+    private Messages(McAgoraPlugin plugin) {
         this.plugin = plugin;
     }
 
-    public static Messages load(JavaPlugin plugin) {
+    public static Messages load(McAgoraPlugin plugin) {
         Messages m = new Messages(plugin);
         m.reload();
         return m;
     }
 
     public void reload() {
-        File file = new File(plugin.getDataFolder(), "messages.yml");
-        if (!file.exists()) {
-            plugin.saveResource("messages.yml", false);
-        }
+        File file = plugin.runtimeFolder().resolve("messages.yml").toFile();
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
         // 升级平滑：用户旧文件缺的新键回退到 jar 内置默认文案
         YamlConfiguration defaults = new YamlConfiguration();

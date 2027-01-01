@@ -1,12 +1,12 @@
 "use strict";
 
 /* ============================================================
- * McAgora 网页控制台 v0.6.0
+ * McAgora 网页控制台
  * 约束：CSP style-src 'self'（禁止内联样式/脚本），全部交互走 data-action 委托。
  * 动态宽度/背景一律用 el.style 由 JS 设置，不写 style="" 属性。
  * ============================================================ */
 
-const VERSION = "v0.6.1";
+const VERSION = "v0.7.0-SNAPSHOT";
 
 // ---------- 基础工具 ----------
 let csrf = "";
@@ -66,7 +66,7 @@ function relDay(iso) {
 }
 function fmtTime(ms) {
   if (!ms) return "—";
-  try { return new Date(Number(ms)).toLocaleString("zh-CN", { hour12: false }); } catch (e) { return "—"; }
+  try { return new Date(Number(ms)).toLocaleString("zh-CN", { hour12: false, timeZone: me.timezone }); } catch (e) { return "—"; }
 }
 function stateBadge(s) {
   if (s === "ACTIVE") return `<span class="badge badge-ok">正常</span>`;
@@ -75,7 +75,7 @@ function stateBadge(s) {
 }
 const REASON = {
   SHOP: "商店购买", MARKET_PURCHASE: "市场购买", MARKET_RETURN: "市场退回",
-  MARKET_LIST_FAIL: "上架退回"
+  MARKET_LIST_FAIL: "上架退回", TRADE_RETURN: "交易退回", "SHOP/SPECIAL": "特殊物品购买", "SHOP/SPECIAL_GIVE": "特殊物品发放"
 };
 const reasonText = (r) => REASON[r] || esc(r || "?");
 
@@ -224,7 +224,7 @@ function openOnboarding() {
         <li><b>买卖</b>：商店与市场页可购买；在线时还能从背包卖出/上架。</li>
         <li><b>领奖励</b>：日常页签到、看任务进度；邮箱页领取离线物品。</li>
       </ol>
-      <p class="muted">写操作都会弹二次确认；涉及背包的操作需要你在游戏内在线。</p>
+      <p class="muted">提交前请核对数量与费用；涉及背包的操作需要你在游戏内在线。</p>
       <div class="modal-actions"><button class="btn btn-primary" data-m="ok">开始使用</button></div>
     </div>`, () => {
       try { localStorage.setItem("mcagora_onboarded", "1"); } catch (e) { /* ignore */ }
@@ -266,7 +266,9 @@ function enterApp(name) {
   av.onerror = () => { av.style.visibility = "hidden"; };
   av.style.visibility = "visible";
   av.src = "https://mc-heads.net/avatar/" + encodeURIComponent(name) + "/36";
-  show("overview");
+  const view = location.hash.slice(1);
+  show(["guild", "land", "shop", "daily", "mail"].includes(view) ? view : "overview");
+  if (view) history.replaceState(null, "", location.pathname);
   openOnboarding();
 }
 
@@ -320,7 +322,11 @@ function show(v) {
  * ============================================================ */
 async function renderOverview() {
   setView(loading("加载总览…"));
-  const d = await api("/api/overview");
+  const [d, summary] = await Promise.all([api("/api/overview"), api("/api/summary")]);
+  if (summary.ok) {
+    d.balance = summary.availableCents;
+    me.timezone = summary.timezone;
+  }
   if (!d.ok) { setView(`<h1 class="page-title">总览</h1>${emptyState("⚠", "读取失败", d.error || "")}`); return; }
   state.overview = d;
   me.balance = d.balance || 0;
@@ -335,9 +341,9 @@ async function renderOverview() {
   const cards = `
     <div class="cards">
       <div class="stat-card accent">
-        <div class="stat-label">余额</div>
+        <div class="stat-label">可用余额</div>
         <div class="stat-value">${money(d.balance)} <span class="faint">金币</span></div>
-        <div class="stat-sub">可在商店/市场消费</div>
+        <div class="stat-sub">冻结：${summary.ok ? money(summary.frozenCents) + " 金币" : "读取失败"}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">公会资金</div>
@@ -835,6 +841,15 @@ async function renderShop() {
   const [s, m, inv, ov] = await Promise.all([
     api("/api/shop"), api("/api/market"), api("/api/inventory"), api("/api/overview")
   ]);
+  if (CURRENT !== "shop") return;
+  // 进店及每次成交后都以本次服务端快照刷新；签到或游戏内操作也可能改变可用额。
+  if (ov.ok) refreshBalance(ov.balance);
+  else {
+    const account = await api("/api/me");
+    if (CURRENT !== "shop") return;
+    if (account.ok) refreshBalance(account.balance);
+    else $("balance").textContent = "余额暂不可用";
+  }
   if (!s.ok) { setView(`<h1 class="page-title">商店与市场</h1>${emptyState("⚠", "读取失败", s.error || "")}`); return; }
   state.shop = { s, m, inv, ov };
   const categories = [];
@@ -848,7 +863,7 @@ async function renderShop() {
           <div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>
           <div class="meta">×${it.amount}${it.hasPdc ? ' <span class="tag">不可售</span>' : ""}</div>
           <div class="acts">
-            ${it.sellable ? `<button class="btn btn-sm" data-action="shop-sell-slot" data-material="${esc(it.material)}" data-amount="${it.amount}" data-name="${esc(it.name)}">卖 ${money(it.sellUnit)}/个</button>` : ""}
+            ${it.sellable ? `<button class="btn btn-sm" data-action="shop-sell-slot" data-slot="${it.slot}" data-amount="${it.amount}" data-name="${esc(it.name)}">卖 ${money(it.sellUnit)}/个</button>` : ""}
             <button class="btn btn-sm" data-action="market-list-slot" data-slot="${it.slot}" data-amount="${it.amount}" data-name="${esc(it.name)}">上架</button>
           </div>
         </div>`).join("") || `<p class="muted">背包是空的。</p>`}</div>`
@@ -1081,8 +1096,8 @@ const ACTIONS = {
   "shop-buy": (el) => shopBuy(el.dataset.mat, Number(el.dataset.qty)),
   "special-buy": (el) => specialBuy(el.dataset.special, el.dataset.name),
   "market-buy": (el) => marketBuy(Number(el.dataset.id)),
-  "shop-sell-slot": (el) => sellSlot(el.dataset.material, Number(el.dataset.amount), el.dataset.name),
-  "market-list-slot": (el) => listSlot(Number(el.dataset.slot), Number(el.dataset.amount), el.dataset.name),
+  "shop-sell-slot": (el) => sellSlot(Number(el.dataset.slot)),
+  "market-list-slot": (el) => listSlot(Number(el.dataset.slot)),
   "shop-refresh": () => renderShop(),
 
   // 日常
@@ -1158,7 +1173,7 @@ function landAuto(cx, cz, on) {
 }
 function landUnrent(cx, cz) {
   twoStep("/api/land", "unrent", { cx: String(cx), cz: String(cz) },
-    "确认退租 (" + cx + "," + cz + ")？剩余整天数 × 日租将退回公会资金池。", { danger: true })
+    "确认退租 (" + cx + "," + cz + ")？剩余整日按预付时各段实付退回公会资金池，记录不全将保留租约。", { danger: true })
     .then((ex) => { if (ex && ex.ok) renderLand(); });
 }
 function landTp(cx, cz) {
@@ -1167,44 +1182,94 @@ function landTp(cx, cz) {
 }
 
 /* ---------- 商店 / 市场动作 ---------- */
+// 一个已确认的意图只发一次。网络结果不明时保留编号，只查凭证，不自动重发。
+const inFlight = new Set();
+function operationId() {
+  const data = crypto.getRandomValues(new Uint8Array(16));
+  data[6] = (data[6] & 15) | 64;
+  data[8] = (data[8] & 63) | 128;
+  return Array.from(data, (n, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + n.toString(16).padStart(2, "0")).join("");
+}
+async function assetWrite(path, body) {
+  const scope = path === "/api/mail/claim" ? "mail" : "shop";
+  const key = "mcagora_pending:" + me.name + ":" + scope;
+  if (inFlight.has(key)) return { ok: false, error: "正在处理，请稍候。" };
+  const id = operationId();
+  inFlight.add(key);
+  try {
+    const previous = sessionStorage.getItem(key);
+    if (previous) {
+      const result = await api(`/api/${scope}/receipt/${previous}`);
+      const rows = result.ok ? [].concat(result.receipt || []) : [];
+      const uncertain = rows.some(row => ["APPLYING", "REVIEW"].includes(row.state));
+      if (!rows.length || uncertain) {
+        const acknowledge = await confirmModal({ title: "上一笔操作仍待核对", danger: true,
+          body: `凭证：${previous}。请先联系管理员对账。仅当已确认结果后，才清除本页提醒。本次不会重复提交。`,
+          confirmText: "已核对，清除提醒" });
+        if (acknowledge) sessionStorage.removeItem(key);
+        return { ok: false, error: "未再次提交。凭证：" + previous };
+      }
+      sessionStorage.removeItem(key);
+      return { ok: false, error: "已查到上一笔凭证，请刷新核对，未重复提交：" + previous };
+    }
+    sessionStorage.setItem(key, id);
+    const ex = await api(path, { method: "POST", body: { ...body, operationId: id } });
+    if (ex.review || ex.httpStatus >= 500 || ["asset.review", "error.uncertain", "asset.processing", "bad-json"].includes(ex.error)) {
+      return { ok: false, error: "结果待核对，勿重复提交。凭证：" + id };
+    }
+    sessionStorage.removeItem(key);
+    if (!ex.ok) ex.error = (ex.message || "请求未完成，请刷新核对。") + " 凭证：" + id;
+    return ex;
+  } catch (e) {
+    return { ok: false, error: "未取得确定结果，请核对凭证：" + id };
+  } finally {
+    inFlight.delete(key);
+  }
+}
 async function shopBuy(mat, qty) {
-  const ok = await confirmModal({ title: "购买", body: "确认购买 " + mat + " ×" + qty + "？（需游戏内在线）", confirmText: "购买" });
+  const entry = state.shop.s.items.find(item => item.material === mat);
+  if (!entry) return;
+  const ok = await confirmModal({ title: "购买", body: `确认购买 ${entry.name} ×${qty}，共 ${money(entry.buy * qty)} 金币？（需游戏内在线）`, confirmText: "购买" });
   if (!ok) return;
-  const ex = await api("/api/shop/buy", { method: "POST", body: { item: mat, qty: String(qty) } });
-  if (ex.ok) { toast("已购买，物品已发放", "success"); renderShop(); }
-  else toast("失败：" + (ex.error || ""), "error");
+  const ex = await assetWrite("/api/shop/buy", { item: mat, qty, unitCents: entry.buy });
+  if (ex.ok) { toast("购买成功，已提交投递 #" + ex.pendingId, "success"); renderShop(); }
+  else toast(ex.error, "error");
 }
 async function specialBuy(id, name) {
-  const ok = await confirmModal({ title: "购买特殊物品", body: "确认购买 " + (name || id) + "？限量品售完即止。", confirmText: "购买" });
+  const item = state.shop.s.specials.find(entry => entry.id === id);
+  if (!item) return;
+  const ok = await confirmModal({ title: "购买特殊物品", body: `确认购买 ${name}，支付 ${money(item.price)} 金币？限量品售完即止。`, confirmText: "购买" });
   if (!ok) return;
-  const ex = await api("/api/shop/buy", { method: "POST", body: { item: id, qty: "1" } });
-  if (ex.ok) { toast("已购买", "success"); renderShop(); }
-  else toast("失败：" + (ex.error || ""), "error");
+  const ex = await assetWrite("/api/shop/buy", { item: id, qty: 1, unitCents: item.price });
+  if (ex.ok) { toast("购买成功，已提交投递 #" + ex.pendingId, "success"); renderShop(); }
+  else toast(ex.error, "error");
 }
 function marketBuy(id) {
   twoStep("/api/market", "buy", { id: String(id) }, "确认购买挂单 #" + id + "？")
-    .then((ex) => { if (ex && ex.ok) { toast("购买成功，物品已发放", "success"); renderShop(); } });
+    .then((ex) => { if (ex && ex.ok) { toast("购买成功，已提交投递", "success"); renderShop(); } });
 }
 function cancelListing(id) {
   twoStep("/api/market", "cancel", { id: String(id) },
     "确认取消挂单 #" + id + "？物品将按统一投递退回（在线优先背包，否则邮箱）。")
-    .then((ex) => { if (ex && ex.ok) { toast("已取消，物品已退回", "success"); renderOverviewSafe(); } });
+    .then((ex) => { if (ex && ex.ok) { toast("已取消，已提交退货投递", "success"); renderOverviewSafe(); } });
 }
 function renderOverviewSafe() { if (CURRENT === "overview") renderOverview(); else if (CURRENT === "shop") renderShop(); }
 
-async function sellSlot(material, amount, name) {
+async function sellSlot(slot) {
+  const { material, amount, name, version, sellUnit } = state.shop.inv.slots.find(item => item.slot === slot);
   const v = await formModal({
     title: "出售给系统商店",
-    desc: "将背包中「" + (name || material) + "」卖给系统商店，按收购价入账。",
-    fields: [{ key: "qty", label: "数量", type: "number", value: String(amount), hint: "现持有约 " + amount + " 个" }],
+    desc: `仅出售第 ${slot + 1} 格的「${name}」，单价 ${money(sellUnit)} 金币。`,
+    fields: [{ key: "qty", label: "数量", type: "number", value: "1", hint: "本格持有 " + amount + " 个" }],
     submitText: "确认卖出"
   });
   if (!v) return;
-  const ex = await api("/api/shop/sell", { method: "POST", body: { item: material, qty: v.qty } });
+  const ex = await assetWrite("/api/shop/sell", { item: material, slot, version, sellUnit, qty: v.qty });
   if (ex.ok) { toast("已卖出 " + ex.removed + " 个，获得 " + money(ex.income) + " 金币", "success"); refreshBalance(ex.balance); renderShop(); }
   else toast("失败：" + (ex.error || ""), "error");
 }
-async function listSlot(slot, amount, name) {
+async function listSlot(slot) {
+  const { amount, name, version } = state.shop.inv.slots.find(item => item.slot === slot);
   const v = await formModal({
     title: "上架到玩家市场",
     desc: "将背包中「" + (name || "物品") + "」挂单到玩家市场，48 小时有效，成交收 5% 基础税。",
@@ -1215,7 +1280,7 @@ async function listSlot(slot, amount, name) {
     submitText: "确认上架"
   });
   if (!v) return;
-  const ex = await api("/api/market/list", { method: "POST", body: { slot: String(slot), qty: v.qty, unitPrice: v.unitPrice } });
+  const ex = await assetWrite("/api/market/list", { slot, version, qty: v.qty, unitPrice: v.unitPrice });
   if (ex.ok) { toast("已上架 #" + ex.id, "success"); renderShop(); }
   else toast("失败：" + (ex.error || ""), "error");
 }
@@ -1232,15 +1297,15 @@ async function dailyCheckin() {
 async function mailClaim(id) {
   const ok = await confirmModal({ title: "领取物品", body: "确认领取邮箱物品 #" + id + "？（需游戏内在线）", confirmText: "领取" });
   if (!ok) return;
-  const ex = await api("/api/mail/claim", { method: "POST", body: { id: String(id) } });
-  if (ex.ok) { toast("已领取", "success"); renderMail(); }
+  const ex = await assetWrite("/api/mail/claim", { id: String(id) });
+  if (ex.ok) { toast(`已发 ${ex.claimed} 件，余 ${ex.remaining} 件转邮箱或托管`, "success"); renderMail(); }
   else toast("失败：" + (ex.error || ""), "error");
 }
 async function mailClaimAll() {
   const ok = await confirmModal({ title: "全部领取", body: "确认领取邮箱全部物品？（需游戏内在线）", confirmText: "全部领取" });
   if (!ok) return;
-  const ex = await api("/api/mail/claim", { method: "POST", body: { all: true } });
-  if (ex.ok) { toast("已领取 " + ex.claimed + " 件", "success"); renderMail(); }
+  const ex = await assetWrite("/api/mail/claim", { all: true });
+  if (ex.ok) { toast(`已发 ${ex.claimed} 件，余 ${ex.remaining} 件转邮箱或托管`, "success"); renderMail(); }
   else toast("失败：" + (ex.error || ""), "error");
 }
 

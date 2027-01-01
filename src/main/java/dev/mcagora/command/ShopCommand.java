@@ -1,36 +1,27 @@
 package dev.mcagora.command;
 
 import dev.mcagora.McAgoraPlugin;
-import dev.mcagora.gui.ShopGui;
-import dev.mcagora.market.DeliveryService;
 import dev.mcagora.shop.ShopCatalog;
 import dev.mcagora.shop.ShopSellOps;
+import dev.mcagora.shop.TradeActions;
+import dev.mcagora.shop.TradeService.Kind;
 import dev.mcagora.util.Money;
 import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabExecutor;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.persistence.PersistentDataContainer;
-import org.bukkit.persistence.PersistentDataType;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.UUID;
 import java.util.function.Supplier;
 
-/**
- * /shop（§4.2/§8.4）：GUI 浏览购买 + 命令买/卖。
- * 买：余额扣款与待投递记录同事务 → 主线程投递（失败/满进邮箱）。
- * 卖：主线程清点并移除物品（跳过带 mcagora PDC 的物品）→ 队列入账+审计。
- */
+/** 商店命令与菜单只收集意图和展示结果，不直接改账或操作库存。 */
 public final class ShopCommand implements TabExecutor {
 
-    private static final Set<String> SUBS = Set.of("buy", "sell");
+    private static final Set<String> SUBS = Set.of("buy", "sell", "receipt");
 
     private final McAgoraPlugin plugin;
     private final Supplier<ShopCatalog> catalog;
@@ -49,8 +40,33 @@ public final class ShopCommand implements TabExecutor {
         String sub = args.length == 0 ? "" : args[0].toLowerCase();
         switch (sub) {
             case "" -> plugin.shopGui().open(player, null, 0);
+            case "receipt" -> {
+                try {
+                    if (args.length != 2) throw new IllegalArgumentException();
+                    UUID id = UUID.fromString(args[1]);
+                    plugin.trades().service().receipt(player.getUniqueId(), id).thenAccept(result ->
+                            plugin.scheduler().sync(() -> {
+                                if (!result.ok) plugin.messages().sendFail(player, result);
+                                else {
+                                    var r = TradeActions.outcome(result);
+                                    if (!r.ok) plugin.messages().sendFail(player, r);
+                                    else {
+                                        String ref = switch (r.value.kind()) {
+                                            case BUY -> "投递 pending:" + r.value.reference();
+                                            case SELL -> "已入钱包";
+                                            case LIST -> "挂单 #" + r.value.reference();
+                                        };
+                                        plugin.messages().send(player, "shop.receipt", id, r.value.quantity(),
+                                                Money.format(r.value.totalCents()), ref);
+                                    }
+                                }
+                            }));
+                } catch (IllegalArgumentException ex) {
+                    plugin.messages().send(player, "shop.usage");
+                }
+            }
             case "buy" -> {
-                if (args.length < 2) {
+                if (args.length < 2 || args.length > 3) {
                     plugin.messages().send(player, "shop.usage");
                     return true;
                 }
@@ -59,11 +75,11 @@ public final class ShopCommand implements TabExecutor {
                 buyDirect(player, args[1], qty);
             }
             case "sell" -> {
-                if (args.length < 2) {
+                if (args.length < 2 || args.length > 3) {
                     plugin.messages().send(player, "shop.usage");
                     return true;
                 }
-                int qty = args.length >= 3 ? parseQty(player, args[2]) : Integer.MAX_VALUE;
+                int qty = args.length >= 3 ? parseQty(player, args[2]) : 1;
                 if (qty <= 0) return true;
                 doSell(player, args[1], qty);
             }
@@ -75,172 +91,65 @@ public final class ShopCommand implements TabExecutor {
     private int parseQty(Player player, String s) {
         try {
             int n = Integer.parseInt(s);
-            if (n <= 0) {
+            if (n <= 0 || n > 512) {
                 plugin.messages().send(player, "shop.invalid-qty");
                 return -1;
             }
-            return Math.min(64 * 8, n);
+            return n;
         } catch (NumberFormatException e) {
             plugin.messages().send(player, "shop.invalid-qty");
             return -1;
         }
     }
 
-    // ---------- 购买 ----------
-
-    /** 购买入口（命令与 GUI 共用）；特殊物品按 id 优先匹配（限量事务内扣减）。 */
-    public void buyDirect(Player player, String matName, int qty) {
-        // 特殊物品（§6）：按目录 id 匹配
-        var special = plugin.specialCatalog().entry(matName.toLowerCase(java.util.Locale.ROOT));
-        if (special != null) {
-            long now = System.currentTimeMillis();
-            var uuid = player.getUniqueId();
-            plugin.specials().buy(uuid, special.id(), qty, now)
-                    .whenComplete((r, t) -> plugin.scheduler().sync(() -> {
-                        if (t != null || r == null || !r.ok) {
-                            if (r != null && !r.ok) plugin.messages().sendFail(player, r);
-                            else plugin.messages().send(player, "error.internal");
-                            if (t != null) plugin.getLogger().warning("[special-buy] " + t);
-                            return;
-                        }
-                        plugin.messages().send(player, "special.buy-ok", special.name(),
-                                qty, Money.format(r.value.costCents()));
-                        dev.mcagora.economy.BalanceCache.refresh(plugin, uuid);
-                        dev.mcagora.market.DeliveryFlow.pump(plugin);
-                    }));
-            return;
-        }
-        ShopCatalog.Entry entry = resolveEntry(player, matName);
-        if (entry == null) return;
-        long cost = entry.buyCents() * qty;
-        var acc = plugin.cache().account(player.getUniqueId());
-        long balance = acc == null ? 0 : acc.balanceCents();
-        if (balance < cost) {
-            plugin.messages().send(player, "shop.insufficient", Money.format(cost),
-                    Money.format(balance));
-            return;
-        }
-        long now = System.currentTimeMillis();
-        UUIDPlaceholder u = new UUIDPlaceholder(player.getUniqueId());
-        plugin.queue().submitTx(conn -> {
-            if (!dev.mcagora.economy.Ledger.tryWithdraw(conn, u.uuid, cost)) {
-                return dev.mcagora.util.Result.fail("shop.insufficient",
-                        Money.format(cost), Money.format(
-                                dev.mcagora.economy.Ledger.balanceOf(conn, u.uuid)));
-            }
-            ItemStack template = new ItemStack(entry.material(), 1);
-            dev.mcagora.market.DeliveryService.enqueue(conn, u.uuid,
-                    dev.mcagora.market.ItemCodec.encode(plugin, template),
-                    dev.mcagora.market.ItemCodec.nameOf(template), qty,
-                    DeliveryService.REASON_SHOP, now);
-            dev.mcagora.audit.AuditLog.write(conn, now, dev.mcagora.util.Ids.fmt(u.uuid),
-                    dev.mcagora.audit.AuditLog.SHOP_BUY, cost, entry.material().name(),
-                    "qty=" + qty);
-            return dev.mcagora.util.Result.success(null);
-        }).whenComplete((r, t) -> plugin.scheduler().sync(() -> {
-            if (t != null || r == null || !r.ok) {
-                if (r != null && !r.ok) plugin.messages().sendFail(player, r);
-                else plugin.messages().send(player, "error.internal");
-                if (t != null) plugin.getLogger().warning("[shop-buy] " + t);
-                return;
-            }
-            plugin.messages().send(player, "shop.buy-ok", qty,
-                    dev.mcagora.market.ItemCodec.ItemName.of(entry.material()), Money.format(cost));
-            dev.mcagora.economy.BalanceCache.refresh(plugin, u.uuid);
-            dev.mcagora.market.DeliveryFlow.pump(plugin);
-        }));
+    public void buyDirect(Player player, String key, int qty) {
+        buyDirect(player, key, qty, null);
     }
 
-    // ---------- 出售 ----------
+    public void buyDirect(Player player, String key, int qty, Long price) {
+        UUID id = UUID.randomUUID();
+        plugin.messages().send(player, "asset.processing", id);
+        plugin.trades().buy(player.getUniqueId(), id, key, qty, price).whenComplete((r, t) ->
+                plugin.scheduler().sync(() -> {
+                    if (!player.isOnline()) return;
+                    if (t != null) plugin.messages().send(player, "asset.review", id);
+                    else if (!r.ok) plugin.messages().sendFail(player, r);
+                    else {
+                        plugin.messages().send(player, "shop.buy-ok", qty, r.value.name(), Money.format(r.value.cost()));
+                        plugin.messages().send(player, "asset.receipt", id + " / pending:" + r.value.pendingId());
+                    }
+                }));
+    }
 
-    private void doSell(Player player, String matName, int wantQty) {
-        ShopCatalog.Entry entry;
-        if (matName.equalsIgnoreCase("hand")) {
-            ItemStack hand = player.getInventory().getItemInMainHand();
-            if (hand.getType().isAir()) {
-                plugin.messages().send(player, "shop.hand-empty");
-                return;
-            }
-            entry = resolveEntry(player, hand.getType().name());
-            if (entry == null) return;
-        } else {
-            entry = resolveEntry(player, matName);
-            if (entry == null) return;
-        }
-        if (!entry.sellable()) {
-            plugin.messages().send(player, "shop.not-sellable",
-                    dev.mcagora.market.ItemCodec.ItemName.of(entry.material()));
+    public void doSell(Player player, String key, int qty) {
+        var inv = player.getInventory();
+        int slot = inv.getHeldItemSlot();
+        var hand = inv.getItemInMainHand();
+        var item = ShopSellOps.snapshot(plugin, slot, hand);
+        if (item == null || (!key.equalsIgnoreCase("hand") && Material.matchMaterial(key) != hand.getType())) {
+            plugin.messages().send(player, "asset.changed");
             return;
         }
-        long sellUnit = entry.sellCents(plugin.config().market().shopSellRate());
-        // 主线程清点并移除（带 mcagora PDC 的物品不算：金币/特殊物品不可卖给商店，D-017）
-        // 与网页 /api/shop/sell 共用 ShopSellOps，避免两套卖出逻辑分叉。
-        int have = ShopSellOps.countSellable(player, entry.material());
-        int qty = Math.min(have, wantQty);
-        if (qty <= 0) {
-            plugin.messages().send(player, "shop.none-to-sell",
-                    dev.mcagora.market.ItemCodec.ItemName.of(entry.material()));
+        var entry = catalog.get().entry(hand.getType());
+        var name = dev.mcagora.market.ItemCodec.ItemName.of(hand);
+        if (entry == null || !entry.sellable()) {
+            plugin.messages().send(player, "shop.not-sellable", name);
             return;
         }
-        int removed = ShopSellOps.removeSellable(player, entry.material(), qty);
-        long income = sellUnit * removed;
-        final int removedF = removed;
-        final long incomeF = income;
-        long now = System.currentTimeMillis();
-        UUIDPlaceholder u = new UUIDPlaceholder(player.getUniqueId());
-        plugin.queue().submitTx(conn -> {
-            dev.mcagora.economy.Ledger.addBalance(conn, u.uuid, incomeF);
-            dev.mcagora.audit.AuditLog.write(conn, now, dev.mcagora.util.Ids.fmt(u.uuid),
-                    dev.mcagora.audit.AuditLog.SHOP_SELL, incomeF, entry.material().name(),
-                    "qty=" + removedF + " unit=" + sellUnit);
-            return dev.mcagora.util.Result.success(
-                    dev.mcagora.economy.Ledger.balanceOf(conn, u.uuid));
-        }).whenComplete((r, t) -> plugin.scheduler().sync(() -> {
-            if (t != null || r == null || !r.ok) {
-                // 极端：入账失败，原额退还物品（宁丢勿刷方向的最小补偿）
-                if (removedF > 0) {
-                    var back = new ItemStack(entry.material(), removedF);
-                    player.getInventory().addItem(back);
-                }
-                plugin.messages().send(player, "error.internal");
-                if (t != null) plugin.getLogger().warning("[shop-sell] " + t);
-                return;
-            }
-            long newBalance = r.value == null ? 0 : (Long) r.value;
-            var acc = plugin.cache().account(u.uuid);
-            if (acc != null) {
-                plugin.cache().putAccount(new dev.mcagora.cache.Views.AccountView(
-                        u.uuid, acc.name(), newBalance, acc.lastSeen()));
-            }
-            plugin.messages().send(player, "shop.sell-ok", removedF,
-                    dev.mcagora.market.ItemCodec.ItemName.of(entry.material()),
-                    Money.format(incomeF), Money.format(newBalance));
-        }));
-    }
-
-    /** 带 mcagora 命名空间 PDC 的物品不可卖给商店（金币/特殊物品防伪）。 */
-    public static boolean hasMcAgoraPdc(ItemStack item) {
-        return ShopSellOps.hasMcAgoraPdc(item);
-    }
-
-    private ShopCatalog.Entry resolveEntry(Player player, String matName) {
-        Material mat = Material.matchMaterial(matName);
-        if (mat == null) {
-            plugin.messages().send(player, "shop.unknown-item", matName);
-            return null;
-        }
-        ShopCatalog.Entry entry = catalog.get().entry(mat);
-        if (entry == null) {
-            plugin.messages().send(player, "shop.unknown-item", matName);
-            return null;
-        }
-        return entry;
-    }
-
-    /** onCommand 内的临时 UUID 载体（lambda 捕获要求 effectively final）。 */
-    private static final class UUIDPlaceholder {
-        final java.util.UUID uuid;
-        UUIDPlaceholder(java.util.UUID uuid) { this.uuid = uuid; }
+        long price = entry.sellCents(plugin.config().market().shopSellRate());
+        UUID id = UUID.randomUUID();
+        plugin.messages().send(player, "asset.processing", id);
+        plugin.trades().submit(player.getUniqueId(), id, Kind.SELL, slot, ShopSellOps.version(item), true, qty, price)
+                .thenApply(TradeActions::outcome).whenComplete((r, t) -> plugin.scheduler().sync(() -> {
+                    if (!player.isOnline()) return;
+                    if (t != null) plugin.messages().send(player, "asset.review", id);
+                    else if (!r.ok) plugin.messages().sendFail(player, r);
+                    else {
+                        plugin.messages().send(player, "shop.sell-ok", qty, name,
+                                Money.format(r.value.totalCents()), Money.format(r.value.balance()));
+                        plugin.messages().send(player, "asset.receipt", id);
+                    }
+                }));
     }
 
     @Override

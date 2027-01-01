@@ -43,7 +43,11 @@ public final class MailGui {
         holder.bindInventory(inv);
         plugin.delivery().mailOf(viewer.getUniqueId()).whenComplete((rows, t) ->
                 plugin.scheduler().sync(() -> {
-                    if (t != null || !viewer.isOnline()) return;
+                    if (!viewer.isOnline() || viewer.getOpenInventory().getTopInventory().getHolder() != holder) return;
+                    if (t != null) {
+                        plugin.messages().send(viewer, "error.internal");
+                        return;
+                    }
                     int i = 0;
                     for (DeliveryService.ItemRow row : rows) {
                         if (i >= 45) break;
@@ -70,7 +74,7 @@ public final class MailGui {
                                 "claim:" + row.id(), name, lore));
                         i++;
                     }
-                    viewer.getOpenInventory().getTopInventory().setItem(45,
+                    inv.setItem(45,
                             MenuHolder.button(plugin, new ItemStack(Material.LIME_CONCRETE),
                                     "claim_all", color("&a全部领取"),
                                     List.of(color("&7共 " + rows.size() + " 件"))));
@@ -85,10 +89,11 @@ public final class MailGui {
 
     private String reason(String code) {
         return code.startsWith(DeliveryService.REASON_MARKET_RETURN) ? "市场退还"
+                : code.equals("TRADE_RETURN") ? "交易退还"
                 : DeliveryService.REASON_MARKET_PURCHASE.equals(code) ? "市场购买"
                 : DeliveryService.REASON_SHOP.equals(code) ? "商店购买"
                 : code.contains("OFFLINE") ? "离线投递"
-                : code.contains("INVENTORY_FULL") ? "背包满转存" : code;
+                : code.contains("INVENTORY_FULL") ? "背包满转存" : "物品投递";
     }
 
     private void route(Player player, MailHolder holder, InventoryClickEvent event, String action) {

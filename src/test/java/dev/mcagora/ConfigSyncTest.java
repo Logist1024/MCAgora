@@ -154,25 +154,25 @@ class ConfigSyncTest {
         }
     }
 
-    /** 老版 config.yml（没有 special / web 等后加的节）：新键补进去，用户改过的值保留。 */
+    /** 老版 config.yml：新键补进去，用户改过的值保留，不补写已退役键。 */
     @Test
     void oldConfigGainsTheNewSections() throws Exception {
         Path file = write("config.yml", "timezone: Asia/Shanghai\ndebug: true\n");
         List<String> added = merge(file, resource("src/main/resources/config.yml"));
-        assertTrue(added.contains("special.catalog-file") && added.contains("web.port")
+        assertTrue(added.contains("storage.file") && added.contains("web.port")
                 && added.contains("web.modules.shopmarket"));
         assertFalse(added.contains("timezone") || added.contains("debug"), "已有的键不应被补写");
         YamlConfiguration merged = load(file);
         assertTrue(merged.getBoolean("debug"), "用户改过的值不能动");
-        assertEquals("special-items.yml", merged.getString("special.catalog-file"));
+        assertEquals("mcagora.db", merged.getString("storage.file"));
         assertEquals(8080, merged.getInt("web.port"));
         assertEquals("readwrite", merged.getString("web.modules.shopmarket"));
         assertEquals(List.of("WITHER", "WARDEN", "ELDER_GUARDIAN", "RAVAGER", "EVOKER"),
                 merged.getStringList("drops.elite-types"));
-        assertEquals("&7 McAgora 服务器法定货币", merged.getStringList("coin-item.lore").get(0));
+        assertFalse(merged.contains("coin-item") || merged.contains("special.catalog-file"));
         // 新键的行尾说明跟着补过去
-        List<String> inline = merged.getInlineComments("special.catalog-file");
-        assertTrue(inline != null && String.join(" ", inline).contains("特殊物品目录"),
+        List<String> inline = merged.getInlineComments("storage.file");
+        assertTrue(inline != null && String.join(" ", inline).contains("数据库文件名"),
                 "新键的行尾说明没带过来");
     }
 

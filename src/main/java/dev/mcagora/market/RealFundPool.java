@@ -29,10 +29,11 @@ public final class RealFundPool implements FundPoolApi {
         int guildId = guildIdOfMember(c, sellerUuid);
         if (guildId < 0) return 0L;
         try (PreparedStatement ps = c.prepareStatement(
-                "UPDATE guilds SET fund_cents = fund_cents + ? WHERE id=? AND dissolved=0")) {
+                "UPDATE guilds SET fund_cents = fund_cents + ? WHERE id=? AND dissolved=0 AND fund_cents<=?")) {
             ps.setLong(1, fee);
             ps.setInt(2, guildId);
-            if (ps.executeUpdate() != 1) return 0L;
+            ps.setLong(3, Long.MAX_VALUE - fee);
+            if (ps.executeUpdate() != 1) throw new SQLException("公会资金入账失败或余额超限");
         }
         AuditLog.write(c, now, "server", AuditLog.FUND_FEE_IN, fee, "guild:" + guildId,
                 "seller=" + sellerUuid + " gross=" + grossCents + " permille=" + permille);

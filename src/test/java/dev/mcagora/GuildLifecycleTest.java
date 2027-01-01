@@ -129,7 +129,9 @@ class GuildLifecycleTest {
             TestEnv.awaitOk(env.guilds.transfer(g.value.id(), oldLeader.toString(), newLeader,
                     false, "GUILD_TRANSFER", t));
 
-            var d = TestEnv.awaitOk(env.guilds.dissolve(g.value.id(), oldLeader.toString(), false, t));
+            var stale = env.guilds.dissolve(g.value.id(), oldLeader.toString(), false, t).get();
+            assertEquals("guild.dissolve-no-perm", stale.code, "转让后旧会长不能沿用解散确认");
+            var d = TestEnv.awaitOk(env.guilds.dissolve(g.value.id(), newLeader.toString(), false, t));
             assertEquals(1000L, d.value.fundCents());
             assertEquals(newLeader, d.value.leaderUuid());
             assertEquals(1000L, env.balanceOf(newLeader));

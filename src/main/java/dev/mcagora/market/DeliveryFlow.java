@@ -1,109 +1,102 @@
 package dev.mcagora.market;
 
 import dev.mcagora.McAgoraPlugin;
+import dev.mcagora.application.PlayerHub;
+import dev.mcagora.util.Result;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
-/**
- * 投递编排（发货统一模式，§4.6）：主线程把待投递记录发进背包；
- * 发不完/离线 → 邮箱（满则托管，同事务）。启动对账 + 购买/退还后即时泵送。
- * 宁丢勿刷方向：记录先从 pending_deliveries 删除，再发放；发放不完整回填邮箱。
- * 数量契约：item_bytes 是单件模板，row.quantity() 是件数；解码后强制 amount=1，
- * 兼容旧版本误把整组 amount 写进 bytes 的历史记录。
- */
-public final class DeliveryFlow {
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
+/** Bukkit 适配：命令、GUI 和 Web 共用领取编排，绝不在写队列中操作玩家背包。 */
+public final class DeliveryFlow {
     private static final int BATCH = 32;
 
     private DeliveryFlow() {}
 
-    /** 泵送一批；若批次满则继续泵送（递归节流到主线程 tick）。 */
+    private static Executor main(McAgoraPlugin plugin) {
+        return task -> {
+            if (!plugin.isEnabled()) throw new IllegalStateException("插件正在关闭");
+            plugin.scheduler().sync(task);
+        };
+    }
+
+    private static DeliveryService.Inventory inventory(McAgoraPlugin plugin) {
+        return row -> {
+            if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("投递不在主线程");
+            Player player = Bukkit.getPlayer(row.owner());
+            if (player == null || !player.isOnline()) return () -> false;
+            ItemStack item = ItemCodec.decode(plugin, row.itemBytes());
+            if (item == null || item.getType().isAir()) throw new IllegalStateException("无效物品");
+            item.setAmount(1);
+            return () -> player.isOnline() && player.getInventory().addItem(item.clone()).isEmpty();
+        };
+    }
+
     public static void pump(McAgoraPlugin plugin) {
-        plugin.delivery().takeUndeliveredBatch(BATCH).whenComplete((rows, t) ->
-                plugin.scheduler().sync(() -> {
-                    if (t != null) {
-                        plugin.getLogger().warning("[delivery] pump: " + t);
-                        return;
+        // 只在主线程读写，避免在玩家可见的凭证中携带 UUID 或原物品数据。
+        var owners = new java.util.HashMap<Long, UUID>();
+        var bag = inventory(plugin);
+        plugin.delivery().pump(BATCH, main(plugin), row -> {
+            owners.put(row.id(), row.owner());
+            return bag.prepare(row);
+        }).whenComplete((result, error) -> {
+            if (error != null || !result.ok) {
+                plugin.getLogger().severe("[delivery] 投递批次失败，请核对投递凭证");
+                return;
+            }
+            if (result.value.isEmpty()) return;
+            plugin.scheduler().sync(() -> {
+                for (var receipt : result.value) {
+                    UUID owner = owners.get(receipt.sourceId());
+                    Player player = owner == null ? null : Bukkit.getPlayer(owner);
+                    if (receipt.state().equals("REVIEW")) {
+                        plugin.getLogger().warning("[delivery] 待核对：" + receipt.operationId());
+                        if (player != null && player.isOnline()) {
+                            plugin.messages().send(player, "mail.review", receipt.operationId());
+                        }
+                    } else if (receipt.remaining() > 0 && player != null && player.isOnline()) {
+                        plugin.messages().send(player, "mail.receipt", receipt.operationId(), receipt.given(),
+                                receipt.remaining(), receipt.state().equals("MAILED") ? "已转邮箱" : "已转托管");
                     }
-                    for (DeliveryService.ItemRow row : rows) {
-                        deliverOne(plugin, row);
-                    }
-                    if (rows.size() >= BATCH) {
-                        pump(plugin); // 还有积压，继续
-                    }
-                }));
-    }
-
-    /** 单条投递：主线程发放；剩余进邮箱/托管。 */
-    private static void deliverOne(McAgoraPlugin plugin, DeliveryService.ItemRow row) {
-        ItemStack item = ItemCodec.decode(plugin, row.itemBytes());
-        if (item == null) {
-            // 序列化损坏：占位记录进邮箱等待管理员处理，不静默丢弃
-            plugin.getLogger().severe("[delivery] 不可解析物品记录 #" + row.id()
-                    + " owner=" + row.owner() + " name=" + row.itemName());
-            plugin.delivery().overflow(row.owner(), row.itemBytes(), row.itemName(),
-                    row.quantity(), row.reason() + "/CORRUPT", System.currentTimeMillis());
-            return;
-        }
-        item.setAmount(1);
-        int total = row.quantity();
-        int given = 0;
-        Player p = Bukkit.getPlayer(row.owner());
-        boolean online = p != null && p.isOnline();
-        if (online) {
-            for (int i = 0; i < total; i++) {
-                var leftover = p.getInventory().addItem(item.clone());
-                if (leftover.isEmpty()) {
-                    given++;
-                } else {
-                    break; // 背包满
                 }
-            }
-        }
-        int remaining = total - given;
-        if (remaining > 0) {
-            long now = System.currentTimeMillis();
-            String reason = online ? row.reason() + "/INVENTORY_FULL" : row.reason() + "/OFFLINE";
-            plugin.delivery().overflow(row.owner(), row.itemBytes(), row.itemName(),
-                    remaining, reason, now);
-            if (online) {
-                plugin.messages().send(p, "mail.overflow-notice", remaining,
-                        ItemCodec.ItemName.of(item));
-            }
-        }
+                if (result.value.size() == BATCH) pump(plugin);
+            });
+        });
     }
 
-    /** 启动对账：清空积压（§任务书：启动时对账未投递记录）。 */
-    public static void reconcileOnBoot(McAgoraPlugin plugin) {
-        pump(plugin);
-    }
+    public static void reconcileOnBoot(McAgoraPlugin plugin) { pump(plugin); }
 
-    /** 邮箱领取：先删记录（tx）→ 主线程发放 → 溢出回邮箱。返回是否可领取。 */
-    public static void claim(McAgoraPlugin plugin, Player player,
-                             DeliveryService.ItemRow row) {
-        ItemStack item = ItemCodec.decode(plugin, row.itemBytes());
-        if (item == null) {
-            plugin.getLogger().severe("[mail] 不可解析邮箱物品 #" + row.id());
-            return;
-        }
-        item.setAmount(1);
-        int given = 0;
-        for (int i = 0; i < row.quantity(); i++) {
-            if (player.getInventory().addItem(item.clone()).isEmpty()) {
-                given++;
-            } else {
-                break;
+    public static CompletableFuture<Result<List<DeliveryService.Receipt>>> claim(
+            McAgoraPlugin plugin, UUID owner, Long mailId, UUID requestId, long now) {
+        var response = new CompletableFuture<Result<List<DeliveryService.Receipt>>>();
+        Runnable authorize = () -> {
+            try {
+                Player player = Bukkit.getPlayer(owner);
+                var auth = PlayerHub.authorize(PlayerHub.Action.MAIL_CLAIM, owner, owner,
+                        player != null && player.isOnline(), node -> player != null && player.hasPermission(node));
+                if (!auth.ok) {
+                    response.complete(Result.fail(auth.code, auth.args));
+                    return;
+                }
+                plugin.delivery().claim(owner, mailId, requestId, now, main(plugin), inventory(plugin))
+                        .whenComplete((result, error) -> {
+                            response.complete(error == null ? result : Result.fail("error.internal"));
+                            if (error != null || !result.ok) return;
+                            if (result.value.stream().anyMatch(r -> r.state().equals("REVIEW"))) {
+                                plugin.getLogger().warning("[delivery] 领取待核对：" + requestId);
+                            }
+                            plugin.delivery().escrowSweep(System.currentTimeMillis());
+                        });
+            } catch (RuntimeException e) {
+                response.complete(Result.fail("error.internal"));
             }
-        }
-        int remaining = row.quantity() - given;
-        if (remaining > 0) {
-            plugin.delivery().overflow(player.getUniqueId(), row.itemBytes(), row.itemName(),
-                    remaining, row.reason() + "/INVENTORY_FULL", System.currentTimeMillis());
-            plugin.messages().send(player, "mail.claim-partial", given, remaining);
-        } else {
-            plugin.messages().send(player, "mail.claim-ok", ItemCodec.ItemName.of(item),
-                    row.quantity());
-        }
+        };
+        if (Bukkit.isPrimaryThread()) authorize.run(); else main(plugin).execute(authorize);
+        return response;
     }
 }
